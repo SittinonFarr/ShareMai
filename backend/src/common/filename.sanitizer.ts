@@ -38,3 +38,17 @@ export function toSafeStorageSlug(rawName: string): string {
   }
   return truncatePreservingExt(slug, 100);
 }
+
+export function buildAttachmentContentDisposition(rawName: string): string {
+  const sanitized = sanitizeOriginalName(rawName);
+  const asciiFallback =
+    sanitized
+      .replace(/[\\";]/g, '_')
+      .replace(/[^\x20-\x7e]/g, '_')
+      .trim() || 'file';
+  const rfc5987Encoded = encodeURIComponent(sanitized).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${rfc5987Encoded}`;
+}

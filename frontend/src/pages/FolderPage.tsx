@@ -4,7 +4,9 @@ import { CountdownTimer } from '../components/CountdownTimer';
 import { formatBytes } from '../components/FileDropzone';
 import {
   ApiError,
+  getFileDownloadUrl,
   getFolderFiles,
+  type FolderFileItem,
   type FolderFilesResponse,
 } from '../services/api';
 import { clearFolderToken, getFolderToken } from '../services/folderSession';
@@ -18,9 +20,45 @@ export function FolderPage() {
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
   const [reloadCount, setReloadCount] = useState(0);
+  const [downloadingFileIds, setDownloadingFileIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  const redirectToSearch = useCallback(
+    (notice: string) => {
+      if (name) {
+        clearFolderToken(name);
+      }
+      navigate('/search', {
+        replace: true,
+        state: { notice, folderName: name ?? '' },
+      });
+    },
+    [name, navigate],
+  );
+
+  const handleAuthOrNotFound = useCallback(
+    (err: unknown, notFoundNotice: string): boolean => {
+      if (
+        err instanceof ApiError &&
+        (err.status === 401 || err.status === 403 || err.status === 404)
+      ) {
+        redirectToSearch(
+          err.status === 404
+            ? notFoundNotice
+            : 'Your access session is invalid or has expired. Please unlock the folder again.',
+        );
+        return true;
+      }
+      return false;
+    },
+    [redirectToSearch],
+  );
 
   const handleExpire = useCallback(() => {
     setExpired(true);
+    setDownloadError(null);
     if (name) {
       clearFolderToken(name);
     }
@@ -29,13 +67,7 @@ export function FolderPage() {
   useEffect(() => {
     const token = name ? getFolderToken(name) : null;
     if (!name || !token) {
-      navigate('/search', {
-        replace: true,
-        state: {
-          notice: 'Please unlock this folder with its password first.',
-          folderName: name ?? '',
-        },
-      });
+      redirectToSearch('Please unlock this folder with its password first.');
       return;
     }
 
@@ -56,18 +88,11 @@ export function FolderPage() {
           return;
         }
         if (
-          err instanceof ApiError &&
-          (err.status === 401 || err.status === 403 || err.status === 404)
+          handleAuthOrNotFound(
+            err,
+            'This folder was not found or has expired.',
+          )
         ) {
-          clearFolderToken(name);
-          const notice =
-            err.status === 404
-              ? 'This folder was not found or has expired.'
-              : 'Your access session is invalid or has expired. Please unlock the folder again.';
-          navigate('/search', {
-            replace: true,
-            state: { notice, folderName: name },
-          });
           return;
         }
         setError(
@@ -79,13 +104,56 @@ export function FolderPage() {
     return () => {
       cancelled = true;
     };
-  }, [name, navigate, reloadCount]);
+  }, [name, reloadCount, redirectToSearch, handleAuthOrNotFound]);
 
   const handleLockAndLeave = () => {
     if (name) {
       clearFolderToken(name);
     }
     navigate('/search');
+  };
+
+  const handleDownload = async (file: FolderFileItem) => {
+    if (expired || !name) {
+      return;
+    }
+
+    const token = getFolderToken(name);
+    if (!token) {
+      redirectToSearch('Please unlock this folder with its password first.');
+      return;
+    }
+
+    setDownloadingFileIds((prev) => new Set(prev).add(file.id));
+    setDownloadError(null);
+    try {
+      const { downloadUrl } = await getFileDownloadUrl(name, file.id, token);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = file.originalName;
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch (err: unknown) {
+      if (
+        handleAuthOrNotFound(
+          err,
+          'This folder or file was not found or has expired.',
+        )
+      ) {
+        return;
+      }
+      setDownloadError(
+        err instanceof Error ? err.message : 'Failed to start file download.',
+      );
+    } finally {
+      setDownloadingFileIds((prev) => {
+        const next = new Set(prev);
+        next.delete(file.id);
+        return next;
+      });
+    }
   };
 
   if (loading) {
@@ -146,6 +214,12 @@ export function FolderPage() {
         </div>
       )}
 
+      {!expired && downloadError && (
+        <div className="alert error" role="alert">
+          {downloadError}
+        </div>
+      )}
+
       <ul
         className={`file-list${expired ? ' folder-locked' : ''}`}
         aria-disabled={expired}
@@ -157,6 +231,14 @@ export function FolderPage() {
               <span className="file-size">{formatBytes(file.sizeBytes)}</span>
               <span className="file-mime">{file.mimeType}</span>
             </div>
+            <button
+              type="button"
+              className="btn-secondary btn-download"
+              disabled={expired || downloadingFileIds.has(file.id)}
+              onClick={() => handleDownload(file)}
+            >
+              {downloadingFileIds.has(file.id) ? 'Preparing...' : 'Download'}
+            </button>
           </li>
         ))}
       </ul>

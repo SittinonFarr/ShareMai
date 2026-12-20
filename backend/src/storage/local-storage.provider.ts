@@ -1,7 +1,9 @@
 import { JwtService } from '@nestjs/jwt';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { LOCAL_DOWNLOAD_TOKEN_PURPOSE } from '../common/constants';
 import { sanitizeOriginalName } from '../common/filename.sanitizer';
+import { resolveSafeLocalPath } from './local-path.util';
 import { StorageProvider } from './storage.interface';
 
 export class LocalStorageProvider implements StorageProvider {
@@ -18,14 +20,7 @@ export class LocalStorageProvider implements StorageProvider {
   }
 
   public resolveSafePath(key: string): string {
-    if (!key || path.isAbsolute(key)) {
-      throw new Error(`Invalid storage key: "${key}"`);
-    }
-    const resolved = path.resolve(this.rootDir, key);
-    if (!resolved.startsWith(`${this.rootDir}${path.sep}`)) {
-      throw new Error(`Invalid storage key: "${key}"`);
-    }
-    return resolved;
+    return resolveSafeLocalPath(this.rootDir, key);
   }
 
   async upload(key: string, buffer: Buffer, _mimeType: string): Promise<void> {
@@ -44,7 +39,7 @@ export class LocalStorageProvider implements StorageProvider {
       {
         storageKey: key,
         originalName: sanitizeOriginalName(originalName),
-        purpose: 'local-download',
+        purpose: LOCAL_DOWNLOAD_TOKEN_PURPOSE,
       },
       { expiresIn: expiresInSeconds },
     );

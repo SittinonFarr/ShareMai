@@ -400,6 +400,16 @@ body {
   background-color: #f4f4f5;
 }
 
+.btn-secondary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn-download {
+  padding: 0.4rem 0.875rem;
+  font-size: 0.875rem;
+}
+
 .btn-link {
   border: none;
   background: none;

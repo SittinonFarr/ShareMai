@@ -45,6 +45,11 @@ export interface FolderFilesResponse {
   files: FolderFileItem[];
 }
 
+export interface DownloadUrlResponse {
+  downloadUrl: string;
+  expiresInSeconds: number;
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -147,6 +152,21 @@ export function getFolderFiles(
 ): Promise<FolderFilesResponse> {
   return requestJson<FolderFilesResponse>(
     `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/files`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
+}
+
+export function getFileDownloadUrl(
+  folderName: string,
+  fileId: string,
+  accessToken: string,
+): Promise<DownloadUrlResponse> {
+  return requestJson<DownloadUrlResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(folderName)}/files/${encodeURIComponent(fileId)}/download`,
     {
       headers: {
         Authorization: `Bearer ${accessToken}`,

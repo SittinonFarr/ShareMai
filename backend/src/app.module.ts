@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { GLOBAL_THROTTLE_CONFIG } from './app.setup';
 import { EnvConfig, validateEnv } from './config/env.validation';
 import { buildTypeOrmOptions } from './database/database.config';
+import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
 import { HealthController } from './health/health.controller';
 
@@ -29,6 +30,7 @@ import { HealthController } from './health/health.controller';
         }),
     }),
     FoldersModule,
+    FilesModule,
   ],
   controllers: [HealthController],
   providers: [
