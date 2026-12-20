@@ -10,6 +10,7 @@ import {
   getRouteSlot,
   type PageSlot,
 } from '../utils/routeOrder';
+import { SheareMaiLogo } from './SheareMaiLogo';
 import { WindmillLandscape } from './WindmillLandscape';
 
 type ApiStatus = 'checking' | 'online' | 'offline';
@@ -173,13 +174,7 @@ export function Layout() {
 
           <Link to="/" className="brand" aria-label="SheareMai home">
             <span className="brand-name">SheareMai</span>
-            <img
-              src="/logo.png"
-              alt=""
-              className="brand-logo"
-              width="28"
-              height="28"
-            />
+            <SheareMaiLogo className="brand-logo" size={28} />
           </Link>
         </div>
       </header>

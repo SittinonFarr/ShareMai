@@ -348,11 +348,9 @@ body {
 .brand-logo {
   width: 28px;
   height: 28px;
-  object-fit: contain;
   display: block;
-  /* Tint the black RGBA mark to deep cool slate-blue #0f2744 */
-  filter: brightness(0) saturate(100%) invert(12%) sepia(32%) saturate(1650%)
-    hue-rotate(183deg) brightness(94%) contrast(95%);
+  color: var(--ink);
+  flex-shrink: 0;
 }
 
 /* Main Content & Connected Horizontal Slide Stage */
