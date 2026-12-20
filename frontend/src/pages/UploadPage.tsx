@@ -108,33 +108,33 @@ export function UploadPage() {
   if (result) {
     return (
       <section className="card">
-        <h1>{expired ? 'Folder Expired' : 'Folder Created!'}</h1>
+        <h1>{expired ? 'Folder expired' : 'Folder ready'}</h1>
         <p className="muted">
           {expired
-            ? 'This temporary folder has expired and can no longer be accessed.'
-            : 'Share the exact folder name and password with the receiver before the timer runs out.'}
+            ? 'This folder has expired and can no longer be accessed.'
+            : 'Share the exact folder name and password before the timer ends.'}
         </p>
 
         <div className="summary-box">
           <div className="summary-row">
-            <span className="summary-label">Folder Name</span>
+            <span className="summary-label">Folder name</span>
             <div className="summary-copy-group">
               <code className="summary-value">{result.folderName}</code>
               <button
                 type="button"
-                className="btn-secondary"
+                className="btn-secondary btn-compact"
                 onClick={handleCopyName}
               >
-                {copied ? 'Copied!' : 'Copy'}
+                {copied ? 'Copied' : 'Copy name'}
               </button>
             </div>
           </div>
           <div className="summary-row">
-            <span className="summary-label">Files Uploaded</span>
+            <span className="summary-label">Files uploaded</span>
             <span className="summary-value">{result.fileCount}</span>
           </div>
           <div className="summary-row">
-            <span className="summary-label">Auto-delete Timer</span>
+            <span className="summary-label">Expires in</span>
             <CountdownTimer
               expiresAt={result.expiresAt}
               onExpire={() => setExpired(true)}
@@ -157,7 +157,7 @@ export function UploadPage() {
             Create another folder
           </button>
           <Link to="/search" className="btn-secondary">
-            Go to Search
+            Open Search
           </Link>
         </div>
       </section>
@@ -166,21 +166,20 @@ export function UploadPage() {
 
   return (
     <section className="card">
-      <h1>Create a One-Shot Folder</h1>
+      <h1>Send temporary files</h1>
       <p className="muted">
-        Upload 1–5 files (up to 5 MB each) with a password and auto-delete
-        timer. Once created, the folder cannot be edited.
+        Upload 1–5 files, up to 5 MB each. Folders cannot be edited after
+        creation and delete automatically when time runs out.
       </p>
 
       <form className="upload-form" onSubmit={handleSubmit} noValidate>
         <div className="form-field">
-          <label htmlFor="folder-name">Folder Name</label>
+          <label htmlFor="folder-name">Folder name</label>
           <input
             id="folder-name"
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. demo-share_01"
             autoComplete="off"
             disabled={submitting}
             required
@@ -198,7 +197,6 @@ export function UploadPage() {
               type={showPassword ? 'text' : 'password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Minimum 4 characters"
               autoComplete="new-password"
               disabled={submitting}
               required
@@ -213,10 +211,11 @@ export function UploadPage() {
               {showPassword ? 'Hide' : 'Show'}
             </button>
           </div>
+          <small className="field-hint">At least 4 characters</small>
         </div>
 
         <div className="form-field">
-          <span className="field-label">Auto-delete Timer (TTL)</span>
+          <span className="field-label">Auto-delete after</span>
           <div className="ttl-group" role="radiogroup" aria-label="TTL minutes">
             {TTL_OPTIONS.map((minutes) => (
               <button
@@ -263,10 +262,10 @@ export function UploadPage() {
 
         <div className="form-actions">
           <button type="submit" className="btn-primary" disabled={submitting}>
-            {submitting ? 'Uploading...' : 'Create Folder'}
+            {submitting ? 'Uploading...' : 'Create folder'}
           </button>
           <Link to="/search" className="text-link">
-            Search existing folder
+            Open Search
           </Link>
         </div>
       </form>

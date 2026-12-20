@@ -90,9 +90,40 @@ export function FileDropzone({
           disabled={disabled}
           onChange={handleInputChange}
         />
-        <p className="dropzone-title">Drag &amp; drop files here, or click to browse</p>
+        <svg
+          className="dropzone-icon"
+          viewBox="0 0 28 24"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="2"
+            y="4"
+            width="24"
+            height="17"
+            rx="3"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M3.2 6.5 L14 13.5 L24.8 6.5"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M14 1 V8 M11.2 3.8 L14 1 L16.8 3.8"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.7"
+          />
+        </svg>
+        <p className="dropzone-title">Drop files here, or click to browse</p>
         <p className="dropzone-hint">
-          1–{MAX_FILES_PER_FOLDER} files, up to 5 MB per file
+          1–{MAX_FILES_PER_FOLDER} files, up to 5 MB each
         </p>
       </div>
 

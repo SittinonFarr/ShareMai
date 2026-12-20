@@ -11,8 +11,17 @@ import {
 } from '../services/api';
 import { clearFolderToken, getFolderToken } from '../services/folderSession';
 
-export function FolderPage() {
-  const { name } = useParams<{ name: string }>();
+export interface FolderPageProps {
+  folderName?: string;
+  isLeaving?: boolean;
+}
+
+export function FolderPage({
+  folderName: folderNameProp,
+  isLeaving = false,
+}: FolderPageProps = {}) {
+  const params = useParams<{ name: string }>();
+  const name = folderNameProp ?? params.name;
   const navigate = useNavigate();
 
   const [folder, setFolder] = useState<FolderFilesResponse | null>(null);
@@ -65,6 +74,10 @@ export function FolderPage() {
   }, [name]);
 
   useEffect(() => {
+    if (isLeaving) {
+      return;
+    }
+
     const token = name ? getFolderToken(name) : null;
     if (!name || !token) {
       redirectToSearch('Please unlock this folder with its password first.');
@@ -104,7 +117,7 @@ export function FolderPage() {
     return () => {
       cancelled = true;
     };
-  }, [name, reloadCount, redirectToSearch, handleAuthOrNotFound]);
+  }, [name, isLeaving, reloadCount, redirectToSearch, handleAuthOrNotFound]);
 
   const handleLockAndLeave = () => {
     if (name) {
@@ -199,7 +212,7 @@ export function FolderPage() {
           </p>
         </div>
         <div className="folder-timer">
-          <span className="summary-label">Expires In</span>
+          <span className="summary-label">Expires in</span>
           <CountdownTimer
             expiresAt={folder.expiresAt}
             onExpire={handleExpire}
@@ -247,10 +260,10 @@ export function FolderPage() {
         {expired ? (
           <>
             <Link to="/search" className="btn-primary">
-              Search another folder
+              Find another folder
             </Link>
             <Link to="/upload" className="btn-secondary">
-              Create a new folder
+              Send new files
             </Link>
           </>
         ) : (

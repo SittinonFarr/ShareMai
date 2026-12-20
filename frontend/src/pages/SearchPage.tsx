@@ -130,10 +130,9 @@ export function SearchPage() {
 
   return (
     <section className="card">
-      <h1>Find a Temporary Folder</h1>
+      <h1>Open a folder</h1>
       <p className="muted">
-        Enter an exact folder name and password to unlock and download files
-        before they expire.
+        Enter the exact folder name and password before the timer ends.
       </p>
 
       {notice && (
@@ -145,13 +144,12 @@ export function SearchPage() {
       {!matchedFolder ? (
         <form className="upload-form" onSubmit={handleSearch} noValidate>
           <div className="form-field">
-            <label htmlFor="search-folder-name">Exact Folder Name</label>
+            <label htmlFor="search-folder-name">Folder name</label>
             <input
               id="search-folder-name"
               type="text"
               value={folderName}
               onChange={(e) => setFolderName(e.target.value)}
-              placeholder="e.g. demo-share_01"
               autoComplete="off"
               disabled={loading}
               required
@@ -166,7 +164,7 @@ export function SearchPage() {
 
           <div className="form-actions">
             <button type="submit" className="btn-primary" disabled={loading}>
-              {loading ? 'Searching...' : 'Find Folder'}
+              {loading ? 'Searching...' : 'Find folder'}
             </button>
           </div>
         </form>
@@ -174,11 +172,11 @@ export function SearchPage() {
         <form className="upload-form" onSubmit={handleUnlock} noValidate>
           <div className="summary-box">
             <div className="summary-row">
-              <span className="summary-label">Folder Found</span>
+              <span className="summary-label">Folder found</span>
               <code className="summary-value">{matchedFolder.name}</code>
             </div>
             <div className="summary-row">
-              <span className="summary-label">Expires In</span>
+              <span className="summary-label">Expires in</span>
               <CountdownTimer
                 expiresAt={matchedFolder.expiresAt}
                 onExpire={handleMatchedExpire}
@@ -194,7 +192,6 @@ export function SearchPage() {
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter folder password"
                 autoComplete="current-password"
                 disabled={loading}
                 autoFocus
@@ -220,7 +217,7 @@ export function SearchPage() {
 
           <div className="form-actions">
             <button type="submit" className="btn-primary" disabled={loading}>
-              {loading ? 'Unlocking...' : 'Unlock Folder'}
+              {loading ? 'Unlocking...' : 'Unlock folder'}
             </button>
             <button
               type="button"
@@ -234,12 +231,11 @@ export function SearchPage() {
         </form>
       )}
 
-      <p className="muted" style={{ marginTop: '1.5rem', marginBottom: 0 }}>
-        Need to share files instead?{' '}
+      <p className="card-footer-note">
+        Sending files instead?{' '}
         <Link to="/upload" className="text-link">
-          Create a one-shot folder
+          Upload files
         </Link>
-        .
       </p>
     </section>
   );
