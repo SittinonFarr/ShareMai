@@ -1,0 +1,9 @@
+node_modules
+dist
+coverage
+.env
+.env.*
+*.log
+test
+**/*.spec.ts
+**/*.e2e-spec.ts
