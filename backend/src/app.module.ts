@@ -6,6 +6,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { GLOBAL_THROTTLE_CONFIG } from './app.setup';
 import { EnvConfig, validateEnv } from './config/env.validation';
 import { buildTypeOrmOptions } from './database/database.config';
+import { FoldersModule } from './folders/folders.module';
 import { HealthController } from './health/health.controller';
 
 @Module({
@@ -27,6 +28,7 @@ import { HealthController } from './health/health.controller';
           DB_SOCKET_PATH: configService.get('DB_SOCKET_PATH'),
         }),
     }),
+    FoldersModule,
   ],
   controllers: [HealthController],
   providers: [

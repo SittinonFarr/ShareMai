@@ -6,10 +6,107 @@ export interface HealthResponse {
   status: string;
 }
 
+export type TtlMinutes = 1 | 2 | 5 | 10;
+
+export interface CreateFolderInput {
+  name: string;
+  password: string;
+  ttlMinutes: TtlMinutes;
+  files: File[];
+}
+
+export interface CreateFolderResponse {
+  folderName: string;
+  ttlMinutes: TtlMinutes;
+  expiresAt: string;
+  fileCount: number;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export async function checkHealth(): Promise<HealthResponse> {
   const response = await fetch(`${API_BASE_URL}/api/health`);
   if (!response.ok) {
     throw new Error(`Health check failed with status ${response.status}`);
   }
   return response.json() as Promise<HealthResponse>;
+}
+
+function extractErrorMessage(bodyText: string, status: number): string {
+  try {
+    const parsed = JSON.parse(bodyText) as { message?: string | string[] };
+    if (Array.isArray(parsed.message)) {
+      return parsed.message.join(', ');
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message;
+    }
+  } catch {
+    // Fall back to generic status message
+  }
+  if (status === 409) {
+    return 'A folder with this name is currently active.';
+  }
+  if (status === 413) {
+    return 'One or more files exceed the 5 MB limit.';
+  }
+  if (status === 429) {
+    return 'Too many upload requests. Please wait a minute and try again.';
+  }
+  return `Request failed with status ${status}.`;
+}
+
+export function createFolder(
+  input: CreateFolderInput,
+  onProgress?: (percent: number) => void,
+): Promise<CreateFolderResponse> {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append('name', input.name.trim());
+    formData.append('password', input.password);
+    formData.append('ttlMinutes', String(input.ttlMinutes));
+    for (const file of input.files) {
+      formData.append('files', file);
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}/api/folders`);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) {
+        onProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    };
+
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as CreateFolderResponse);
+        } catch {
+          reject(new ApiError(xhr.status, 'Invalid server response.'));
+        }
+      } else {
+        reject(
+          new ApiError(
+            xhr.status,
+            extractErrorMessage(xhr.responseText, xhr.status),
+          ),
+        );
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new ApiError(0, 'Network error. Please check your connection.'));
+    };
+
+    xhr.send(formData);
+  });
 }

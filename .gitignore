@@ -5,9 +5,10 @@ coverage/
 .env.*
 !.env.example
 *.log
-local-storage/
-storage-data/
-storage/
+/local-storage/
+/storage-data/
+/storage/
+/backend/storage/
 *-credentials.json
 *service-account*.json
 gcp-*.json

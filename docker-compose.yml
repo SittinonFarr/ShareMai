@@ -21,6 +21,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.dev
     restart: unless-stopped
+    command: sh -c "npm run migration:run && npm run start:dev"
     depends_on:
       postgres:
         condition: service_healthy
