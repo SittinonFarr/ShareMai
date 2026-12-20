@@ -288,6 +288,47 @@ body {
   color: #991b1b;
 }
 
+.alert.info {
+  background-color: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e40af;
+}
+
+.folder-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.folder-header h1 {
+  margin-bottom: 0.25rem;
+  word-break: break-all;
+}
+
+.folder-timer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
+}
+
+.file-mime {
+  font-size: 0.75rem;
+  color: #52525b;
+  background-color: #f4f4f5;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+}
+
+.folder-locked {
+  opacity: 0.5;
+  pointer-events: none;
+  user-select: none;
+}
+
 .progress-wrapper {
   display: flex;
   flex-direction: column;

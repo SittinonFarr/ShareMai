@@ -1,4 +1,5 @@
 import { ConflictException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { DataSource, Repository } from 'typeorm';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { StorageProvider } from '../storage/storage.interface';
@@ -51,6 +52,7 @@ describe('FoldersService', () => {
       dataSource as unknown as DataSource,
       folderRepo as unknown as Repository<FolderEntity>,
       storageProvider,
+      new JwtService({ secret: 'unit-test-secret' }),
     );
   });
 

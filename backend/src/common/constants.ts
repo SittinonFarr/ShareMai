@@ -5,3 +5,4 @@ export type TtlMinutes = (typeof ALLOWED_TTL_MINUTES)[number];
 
 export const FOLDER_NAME_REGEX = /^[a-zA-Z0-9_-]{3,100}$/;
 export const BCRYPT_COST = 10;
+export const MIN_FOLDER_JWT_TTL_SECONDS = 5;

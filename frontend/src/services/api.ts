@@ -22,6 +22,29 @@ export interface CreateFolderResponse {
   fileCount: number;
 }
 
+export interface FolderExistsResponse {
+  exists: true;
+  expiresAt: string;
+}
+
+export interface VerifyFolderResponse {
+  accessToken: string;
+  expiresAt: string;
+}
+
+export interface FolderFileItem {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface FolderFilesResponse {
+  folderName: string;
+  expiresAt: string;
+  files: FolderFileItem[];
+}
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -52,6 +75,15 @@ function extractErrorMessage(bodyText: string, status: number): string {
   } catch {
     // Fall back to generic status message
   }
+  if (status === 401) {
+    return 'Incorrect password or expired session.';
+  }
+  if (status === 403) {
+    return 'Access denied for this folder.';
+  }
+  if (status === 404) {
+    return 'Folder not found or has expired.';
+  }
   if (status === 409) {
     return 'A folder with this name is currently active.';
   }
@@ -59,9 +91,68 @@ function extractErrorMessage(bodyText: string, status: number): string {
     return 'One or more files exceed the 5 MB limit.';
   }
   if (status === 429) {
-    return 'Too many upload requests. Please wait a minute and try again.';
+    return 'Too many requests. Please wait a minute and try again.';
   }
   return `Request failed with status ${status}.`;
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch {
+    throw new ApiError(0, 'Network error. Please check your connection.');
+  }
+
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => '');
+    throw new ApiError(
+      response.status,
+      extractErrorMessage(bodyText, response.status),
+    );
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(response.status, 'Invalid server response.');
+  }
+}
+
+export function checkFolderExists(name: string): Promise<FolderExistsResponse> {
+  return requestJson<FolderExistsResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name.trim())}/exists`,
+  );
+}
+
+export function verifyFolderPassword(
+  name: string,
+  password: string,
+): Promise<VerifyFolderResponse> {
+  return requestJson<VerifyFolderResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name.trim())}/verify`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password }),
+    },
+  );
+}
+
+export function getFolderFiles(
+  name: string,
+  accessToken: string,
+): Promise<FolderFilesResponse> {
+  return requestJson<FolderFilesResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/files`,
+    {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+  );
 }
 
 export function createFolder(

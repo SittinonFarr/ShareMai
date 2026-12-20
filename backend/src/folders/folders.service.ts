@@ -3,7 +3,10 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +15,7 @@ import {
   BCRYPT_COST,
   MAX_FILE_SIZE_BYTES,
   MAX_FILES_PER_FOLDER,
+  MIN_FOLDER_JWT_TTL_SECONDS,
 } from '../common/constants';
 import {
   sanitizeOriginalName,
@@ -32,6 +36,29 @@ export interface CreateFolderResult {
   fileCount: number;
 }
 
+export interface FolderExistsResult {
+  exists: true;
+  expiresAt: string;
+}
+
+export interface VerifyFolderResult {
+  accessToken: string;
+  expiresAt: string;
+}
+
+export interface FolderFileItem {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface FolderFilesResult {
+  folderName: string;
+  expiresAt: string;
+  files: FolderFileItem[];
+}
+
 @Injectable()
 export class FoldersService {
   constructor(
@@ -40,6 +67,7 @@ export class FoldersService {
     private readonly folderRepository: Repository<FolderEntity>,
     @Inject(STORAGE_PROVIDER)
     private readonly storageProvider: StorageProvider,
+    private readonly jwtService: JwtService,
   ) {}
 
   async createFolder(
@@ -171,5 +199,101 @@ export class FoldersService {
 
       throw error;
     }
+  }
+
+  async checkFolderExists(name: string): Promise<FolderExistsResult> {
+    const folder = await this.folderRepository
+      .createQueryBuilder('folder')
+      .select(['folder.id', 'folder.expiresAt'])
+      .where('folder.name = :name', { name })
+      .andWhere('folder.expires_at > NOW()')
+      .getOne();
+
+    if (!folder) {
+      throw new NotFoundException('Folder not found or has expired');
+    }
+
+    return {
+      exists: true,
+      expiresAt: folder.expiresAt.toISOString(),
+    };
+  }
+
+  async verifyFolderPassword(
+    name: string,
+    password: string,
+  ): Promise<VerifyFolderResult> {
+    const rows = (await this.dataSource.query(
+      `SELECT "id", "name", "password_hash", "expires_at",
+              GREATEST(EXTRACT(EPOCH FROM ("expires_at" - NOW())), 0) AS remaining_seconds
+       FROM "folders"
+       WHERE "name" = $1 AND "expires_at" > NOW()`,
+      [name],
+    )) as Array<{
+      id: string;
+      name: string;
+      password_hash: string;
+      expires_at: Date | string;
+      remaining_seconds: number | string;
+    }>;
+
+    const folder = rows[0];
+    if (!folder) {
+      throw new NotFoundException('Folder not found or has expired');
+    }
+
+    const bcryptStartMs = Date.now();
+    const passwordMatch = await bcrypt.compare(password, folder.password_hash);
+    if (!passwordMatch) {
+      throw new UnauthorizedException('Invalid password');
+    }
+
+    const elapsedSeconds = (Date.now() - bcryptStartMs) / 1000;
+    const remainingSeconds = Math.floor(
+      Number(folder.remaining_seconds) - elapsedSeconds,
+    );
+    const expiresIn = Math.max(MIN_FOLDER_JWT_TTL_SECONDS, remainingSeconds);
+    const accessToken = this.jwtService.sign(
+      {
+        folderId: folder.id,
+        folderName: folder.name,
+      },
+      { expiresIn },
+    );
+
+    return {
+      accessToken,
+      expiresAt: new Date(folder.expires_at).toISOString(),
+    };
+  }
+
+  async getFolderFiles(
+    folderId: string,
+    name: string,
+  ): Promise<FolderFilesResult> {
+    const folder = await this.folderRepository
+      .createQueryBuilder('folder')
+      .leftJoinAndSelect('folder.files', 'file')
+      .where('folder.id = :folderId', { folderId })
+      .andWhere('folder.name = :name', { name })
+      .andWhere('folder.expires_at > NOW()')
+      .orderBy('file.createdAt', 'ASC')
+      .addOrderBy('file.originalName', 'ASC')
+      .getOne();
+
+    if (!folder) {
+      throw new NotFoundException('Folder not found or has expired');
+    }
+
+    return {
+      folderName: folder.name,
+      expiresAt: folder.expiresAt.toISOString(),
+      files: (folder.files ?? []).map((file) => ({
+        id: file.id,
+        originalName: file.originalName,
+        mimeType: file.mimeType,
+        sizeBytes: file.sizeBytes,
+      })),
+    };
   }
 }
