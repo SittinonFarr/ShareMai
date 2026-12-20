@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { GLOBAL_THROTTLE_CONFIG } from './app.setup';
+import { CleanupModule } from './cleanup/cleanup.module';
 import { EnvConfig, validateEnv } from './config/env.validation';
 import { buildTypeOrmOptions } from './database/database.config';
 import { FilesModule } from './files/files.module';
@@ -17,6 +19,7 @@ import { HealthController } from './health/health.controller';
       validate: validateEnv,
     }),
     ThrottlerModule.forRoot(GLOBAL_THROTTLE_CONFIG),
+    ScheduleModule.forRoot(),
     TypeOrmModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService<EnvConfig, true>) =>
@@ -31,6 +34,7 @@ import { HealthController } from './health/health.controller';
     }),
     FoldersModule,
     FilesModule,
+    CleanupModule,
   ],
   controllers: [HealthController],
   providers: [
