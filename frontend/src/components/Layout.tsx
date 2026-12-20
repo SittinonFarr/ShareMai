@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { FolderPage } from '../pages/FolderPage';
 import { SearchPage } from '../pages/SearchPage';
@@ -30,13 +30,20 @@ export function Layout() {
   const activeSlot = getRouteSlot(location.pathname);
   const activeFolderName = extractFolderName(location.pathname);
 
-  const prevSlotRef = useRef<PageSlot>(activeSlot);
-  const mountedRef = useRef(false);
+  const [lastSlot, setLastSlot] = useState<PageSlot>(activeSlot);
   const [outgoingSlot, setOutgoingSlot] = useState<PageSlot | null>(null);
-  const [isSliding, setIsSliding] = useState(false);
   const [mountedFolderName, setMountedFolderName] = useState<string | null>(
     activeFolderName,
   );
+
+  if (activeFolderName && activeFolderName !== mountedFolderName) {
+    setMountedFolderName(activeFolderName);
+  }
+
+  if (activeSlot !== lastSlot) {
+    setOutgoingSlot(lastSlot);
+    setLastSlot(activeSlot);
+  }
 
   useEffect(() => {
     let active = true;
@@ -57,23 +64,9 @@ export function Layout() {
   }, []);
 
   useEffect(() => {
-    if (activeFolderName) {
-      setMountedFolderName(activeFolderName);
-    }
-  }, [activeFolderName]);
-
-  useEffect(() => {
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      prevSlotRef.current = activeSlot;
+    if (outgoingSlot === null) {
       return;
     }
-
-    const previousSlot = prevSlotRef.current;
-    if (previousSlot === activeSlot) {
-      return;
-    }
-    prevSlotRef.current = activeSlot;
 
     const prefersReducedMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)',
@@ -87,7 +80,6 @@ export function Layout() {
     }
 
     if (prefersReducedMotion) {
-      setIsSliding(false);
       setOutgoingSlot(null);
       if (activeSlot !== ROUTE_SLOTS.folder) {
         setMountedFolderName(null);
@@ -95,11 +87,7 @@ export function Layout() {
       return;
     }
 
-    setOutgoingSlot(previousSlot);
-    setIsSliding(true);
-
     const timer = window.setTimeout(() => {
-      setIsSliding(false);
       setOutgoingSlot(null);
       if (activeSlot !== ROUTE_SLOTS.folder) {
         setMountedFolderName(null);
@@ -109,7 +97,7 @@ export function Layout() {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeSlot]);
+  }, [activeSlot, outgoingSlot]);
 
   const statusLabel =
     apiStatus === 'checking'
@@ -127,7 +115,7 @@ export function Layout() {
     if (slot === activeSlot) {
       return true;
     }
-    if (!isSliding || outgoingSlot === null) {
+    if (outgoingSlot === null) {
       return false;
     }
     const low = Math.min(outgoingSlot, activeSlot);

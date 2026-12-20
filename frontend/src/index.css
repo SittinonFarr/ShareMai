@@ -219,8 +219,9 @@ body {
 .navbar-inner {
   max-width: 1040px;
   width: 100%;
+  height: 4.5rem;
   margin: 0 auto;
-  padding: 1.125rem 1.5rem;
+  padding: 0 1.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -361,8 +362,6 @@ body {
   width: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 0.75rem 0 3.25rem;
 }
 
 .slide-viewport {
@@ -382,12 +381,16 @@ body {
 .slide-panel {
   flex: 0 0 100%;
   width: 100%;
-  padding: 1rem 1.25rem 1.5rem;
+  min-height: calc(100vh - 4.5rem);
+  min-height: calc(100dvh - 4.5rem);
+  padding: 1.5rem 1.25rem 3.25rem;
   display: flex;
+  align-items: center;
   justify-content: center;
 }
 
 .slide-panel-collapsed {
+  min-height: 0;
   max-height: 0;
   padding-top: 0;
   padding-bottom: 0;
@@ -946,7 +949,8 @@ code.summary-value {
 /* Responsive */
 @media (max-width: 600px) {
   .navbar-inner {
-    padding: 0.875rem 1rem;
+    height: 3.75rem;
+    padding: 0 1rem;
   }
 
   .nav-left {
@@ -967,13 +971,10 @@ code.summary-value {
     height: 24px;
   }
 
-  .main-content {
-    justify-content: flex-start;
-    padding: 0.25rem 0 2.5rem;
-  }
-
   .slide-panel {
-    padding: 0.75rem 0.875rem 1.25rem;
+    min-height: 0;
+    align-items: flex-start;
+    padding: 0.75rem 0.875rem 2.5rem;
   }
 
   .card {
