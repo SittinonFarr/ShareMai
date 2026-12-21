@@ -7,3 +7,9 @@ coverage
 test
 **/*.spec.ts
 **/*.e2e-spec.ts
+storage
+local-storage
+.git
+Dockerfile*
+*.pem
+*.key

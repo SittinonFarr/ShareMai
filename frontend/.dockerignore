@@ -3,3 +3,13 @@ dist
 .env
 .env.*
 *.log
+tests
+**/*.test.ts
+**/*.test.tsx
+**/*.spec.ts
+**/*.spec.tsx
+coverage
+.git
+Dockerfile*
+*.pem
+*.key
