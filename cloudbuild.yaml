@@ -1,0 +1,187 @@
+timeout: 1200s
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+substitutions:
+  _REGION: us-central1
+  _AR_REPO: sharemai
+  _GCS_BUCKET: sharemai-files-replace-me
+  _CLOUD_SQL_INSTANCE: replace-project:us-central1:sharemai-db
+
+steps:
+  - id: test-backend
+    name: node:22-alpine
+    dir: backend
+    waitFor: ['-']
+    entrypoint: sh
+    args:
+      - -c
+      - npm ci && npm run typecheck && npm test
+
+  - id: test-frontend
+    name: node:22-alpine
+    dir: frontend
+    waitFor: ['-']
+    entrypoint: sh
+    args:
+      - -c
+      - npm ci && npm run typecheck && npm test
+
+  - id: build-backend
+    name: gcr.io/cloud-builders/docker
+    waitFor:
+      - test-backend
+      - test-frontend
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/backend:$SHORT_SHA
+      - -f
+      - backend/Dockerfile
+      - backend
+
+  - id: push-backend
+    name: gcr.io/cloud-builders/docker
+    waitFor:
+      - build-backend
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/backend:$SHORT_SHA
+
+  - id: migrate-db
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor:
+      - push-backend
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud run jobs deploy sharemai-db-migrate \
+          --image "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/backend:$SHORT_SHA" \
+          --region "${_REGION}" \
+          --service-account "sharemai-backend-sa@$PROJECT_ID.iam.gserviceaccount.com" \
+          --set-cloudsql-instances "${_CLOUD_SQL_INSTANCE}" \
+          --set-env-vars "DB_SOCKET_PATH=/cloudsql/${_CLOUD_SQL_INSTANCE},DB_USERNAME=sharemai,DB_NAME=sharemai" \
+          --set-secrets "DB_PASSWORD=DB_PASSWORD:latest" \
+          --command npm \
+          --args "run,migration:run:prod" \
+          --memory 512Mi \
+          --max-retries 1 \
+          --task-timeout 5m
+
+        gcloud run jobs execute sharemai-db-migrate \
+          --region "${_REGION}" \
+          --wait
+
+  - id: deploy-backend
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor:
+      - migrate-db
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        INITIAL_FRONTEND_ORIGIN="$$(gcloud run services describe sharemai-frontend --region "${_REGION}" --format='value(status.url)' 2>/dev/null || true)"
+        INITIAL_FRONTEND_ORIGIN="$${INITIAL_FRONTEND_ORIGIN%/}"
+        if [ -z "$$INITIAL_FRONTEND_ORIGIN" ]; then
+          INITIAL_FRONTEND_ORIGIN="https://placeholder.sharemai.invalid"
+        fi
+
+        gcloud run deploy sharemai-backend \
+          --image "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/backend:$SHORT_SHA" \
+          --region "${_REGION}" \
+          --platform managed \
+          --allow-unauthenticated \
+          --port 8080 \
+          --service-account "sharemai-backend-sa@$PROJECT_ID.iam.gserviceaccount.com" \
+          --set-cloudsql-instances "${_CLOUD_SQL_INSTANCE}" \
+          --memory 512Mi \
+          --min-instances 0 \
+          --max-instances 2 \
+          --set-env-vars "NODE_ENV=production,STORAGE_DRIVER=gcs,GCS_BUCKET_NAME=${_GCS_BUCKET},DB_SOCKET_PATH=/cloudsql/${_CLOUD_SQL_INSTANCE},DB_USERNAME=sharemai,DB_NAME=sharemai,ENABLE_LOCAL_CRON=false,FRONTEND_ORIGIN=$$INITIAL_FRONTEND_ORIGIN" \
+          --set-secrets "DB_PASSWORD=DB_PASSWORD:latest,JWT_SECRET=JWT_SECRET:latest,CLEANUP_SECRET=CLEANUP_SECRET:latest"
+
+        BACKEND_URL="$$(gcloud run services describe sharemai-backend --region "${_REGION}" --format='value(status.url)')"
+        BACKEND_URL="$${BACKEND_URL%/}"
+        if [ -z "$$BACKEND_URL" ]; then
+          echo "ERROR: Failed to resolve sharemai-backend URL" >&2
+          exit 1
+        fi
+
+        printf '%s' "$$BACKEND_URL" > /workspace/.backend_url
+        printf '%s' "$$INITIAL_FRONTEND_ORIGIN" > /workspace/.backend_frontend_origin
+        echo "Resolved BACKEND_URL=$$BACKEND_URL"
+
+  - id: build-frontend
+    name: gcr.io/cloud-builders/docker
+    waitFor:
+      - deploy-backend
+    entrypoint: sh
+    args:
+      - -eu
+      - -c
+      - |
+        BACKEND_URL="$$(cat /workspace/.backend_url)"
+        if [ -z "$$BACKEND_URL" ]; then
+          echo "ERROR: /workspace/.backend_url is empty" >&2
+          exit 1
+        fi
+
+        docker build \
+          --build-arg "VITE_API_BASE_URL=$$BACKEND_URL" \
+          -t "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA" \
+          -f frontend/Dockerfile \
+          frontend
+
+  - id: push-frontend
+    name: gcr.io/cloud-builders/docker
+    waitFor:
+      - build-frontend
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA
+
+  - id: deploy-frontend-and-sync-cors
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor:
+      - push-frontend
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        gcloud run deploy sharemai-frontend \
+          --image "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA" \
+          --region "${_REGION}" \
+          --platform managed \
+          --allow-unauthenticated \
+          --port 8080 \
+          --memory 256Mi \
+          --min-instances 0 \
+          --max-instances 2
+
+        FRONTEND_URL="$$(gcloud run services describe sharemai-frontend --region "${_REGION}" --format='value(status.url)')"
+        FRONTEND_URL="$${FRONTEND_URL%/}"
+        if [ -z "$$FRONTEND_URL" ]; then
+          echo "ERROR: Failed to resolve sharemai-frontend URL" >&2
+          exit 1
+        fi
+
+        PREVIOUS_ORIGIN="$$(cat /workspace/.backend_frontend_origin)"
+        if [ "$$PREVIOUS_ORIGIN" != "$$FRONTEND_URL" ]; then
+          echo "Updating sharemai-backend FRONTEND_ORIGIN to $$FRONTEND_URL"
+          gcloud run services update sharemai-backend \
+            --region "${_REGION}" \
+            --update-env-vars "FRONTEND_ORIGIN=$$FRONTEND_URL"
+        fi
+
+        BACKEND_URL="$$(cat /workspace/.backend_url)"
+        echo "Deployment complete (Sync Point 2):"
+        echo "  BACKEND_URL=$$BACKEND_URL"
+        echo "  FRONTEND_URL=$$FRONTEND_URL"
