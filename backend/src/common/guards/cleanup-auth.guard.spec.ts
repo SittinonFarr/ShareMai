@@ -4,11 +4,31 @@ import { EnvConfig } from '../../config/env.validation';
 import { CleanupAuthGuard } from './cleanup-auth.guard';
 
 function makeContext(
-  secret: string | string[] | undefined,
+  secretOrOptions:
+    | string
+    | string[]
+    | undefined
+    | { header?: string | string[]; query?: unknown },
 ): ExecutionContext {
+  let header: string | string[] | undefined;
+  let query: Record<string, unknown> = {};
+
+  if (
+    secretOrOptions &&
+    typeof secretOrOptions === 'object' &&
+    !Array.isArray(secretOrOptions)
+  ) {
+    header = secretOrOptions.header;
+    if (secretOrOptions.query !== undefined) {
+      query = { secret: secretOrOptions.query };
+    }
+  } else {
+    header = secretOrOptions;
+  }
+
   const request = {
-    headers:
-      secret === undefined ? {} : { 'x-cleanup-secret': secret },
+    headers: header === undefined ? {} : { 'x-cleanup-secret': header },
+    query,
   };
   return {
     switchToHttp: () => ({
@@ -55,5 +75,42 @@ describe('CleanupAuthGuard', () => {
 
   it('allows exact matching secret', () => {
     expect(guard.canActivate(makeContext(expectedSecret))).toBe(true);
+  });
+
+  it('allows exact matching ?secret= query parameter when header is absent', () => {
+    expect(guard.canActivate(makeContext({ query: expectedSecret }))).toBe(
+      true,
+    );
+  });
+
+  it('rejects empty, array, object, wrong-length, and same-length invalid ?secret= query parameters', () => {
+    expect(() => guard.canActivate(makeContext({ query: '' }))).toThrow(
+      UnauthorizedException,
+    );
+    expect(() =>
+      guard.canActivate(makeContext({ query: [expectedSecret] })),
+    ).toThrow(UnauthorizedException);
+    expect(() =>
+      guard.canActivate(makeContext({ query: { a: expectedSecret } })),
+    ).toThrow(UnauthorizedException);
+    expect(() => guard.canActivate(makeContext({ query: 'short' }))).toThrow(
+      UnauthorizedException,
+    );
+    expect(() =>
+      guard.canActivate(
+        makeContext({ query: 'y'.repeat(expectedSecret.length) }),
+      ),
+    ).toThrow(UnauthorizedException);
+  });
+
+  it('rejects invalid or empty X-Cleanup-Secret header even when ?secret= is valid', () => {
+    expect(() =>
+      guard.canActivate(
+        makeContext({ header: 'wrong', query: expectedSecret }),
+      ),
+    ).toThrow(UnauthorizedException);
+    expect(() =>
+      guard.canActivate(makeContext({ header: '', query: expectedSecret })),
+    ).toThrow(UnauthorizedException);
   });
 });

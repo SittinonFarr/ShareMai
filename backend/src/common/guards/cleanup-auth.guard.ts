@@ -15,7 +15,9 @@ export class CleanupAuthGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
-    const provided = request.headers?.['x-cleanup-secret'];
+    const headerSecret = request.headers?.['x-cleanup-secret'];
+    const provided =
+      headerSecret !== undefined ? headerSecret : request.query?.secret;
 
     if (typeof provided !== 'string' || !provided) {
       throw new UnauthorizedException('Missing cleanup secret');

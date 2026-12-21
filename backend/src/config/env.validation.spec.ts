@@ -1,5 +1,5 @@
 import { buildTypeOrmOptions } from '../database/database.config';
-import { validateEnv } from './env.validation';
+import { validateDatabaseEnv, validateEnv } from './env.validation';
 
 const baseLocalEnv: Record<string, unknown> = {
   NODE_ENV: 'development',
@@ -139,4 +139,65 @@ describe('buildTypeOrmOptions', () => {
     expect(options.port).toBeUndefined();
     expect(options.synchronize).toBe(false);
   });
+});
+
+describe('validateDatabaseEnv', () => {
+  it('parses DB-only TCP env without requiring app/storage/secret variables', () => {
+    const config = validateDatabaseEnv({
+      DB_HOST: '127.0.0.1',
+      DB_PORT: '5432',
+      DB_USERNAME: 'sharemai',
+      DB_PASSWORD: 'secret',
+      DB_NAME: 'sharemai',
+    });
+
+    expect(config).toEqual({
+      DB_HOST: '127.0.0.1',
+      DB_PORT: 5432,
+      DB_USERNAME: 'sharemai',
+      DB_PASSWORD: 'secret',
+      DB_NAME: 'sharemai',
+      DB_SOCKET_PATH: '',
+    });
+  });
+
+  it('parses DB-only Unix socket env and defaults DB_PORT to 5432', () => {
+    const config = validateDatabaseEnv({
+      DB_SOCKET_PATH: '/cloudsql/my-proj:us-central1:sharemai-db',
+      DB_USERNAME: 'sharemai',
+      DB_PASSWORD: 'secret',
+      DB_NAME: 'sharemai',
+    });
+
+    expect(config.DB_SOCKET_PATH).toBe(
+      '/cloudsql/my-proj:us-central1:sharemai-db',
+    );
+    expect(config.DB_PORT).toBe(5432);
+    expect(config.DB_HOST).toBe('');
+  });
+
+  it('throws when both DB_HOST and DB_SOCKET_PATH are missing', () => {
+    expect(() =>
+      validateDatabaseEnv({
+        DB_USERNAME: 'sharemai',
+        DB_PASSWORD: 'secret',
+        DB_NAME: 'sharemai',
+      }),
+    ).toThrow(/DB_HOST.*DB_SOCKET_PATH/);
+  });
+
+  it.each(['DB_USERNAME', 'DB_PASSWORD', 'DB_NAME'])(
+    'throws when %s is missing',
+    (key) => {
+      const env: Record<string, unknown> = {
+        DB_HOST: '127.0.0.1',
+        DB_USERNAME: 'sharemai',
+        DB_PASSWORD: 'secret',
+        DB_NAME: 'sharemai',
+      };
+      delete env[key];
+
+      expect(() => validateDatabaseEnv(env)).toThrow(key);
+    },
+  );
 });

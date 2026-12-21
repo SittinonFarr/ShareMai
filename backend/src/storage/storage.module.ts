@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { EnvConfig } from '../config/env.validation';
+import { GcsStorageProvider } from './gcs-storage.provider';
 import { LocalStorageProvider } from './local-storage.provider';
 import { STORAGE_PROVIDER, StorageProvider } from './storage.interface';
 
@@ -32,9 +33,10 @@ import { STORAGE_PROVIDER, StorageProvider } from './storage.interface';
           });
           return new LocalStorageProvider(storageDir, publicApiUrl, jwtService);
         }
-        throw new Error(
-          'GCS storage driver is not implemented yet (scheduled for Ticket #06)',
-        );
+        const bucketName = configService.get('GCS_BUCKET_NAME', {
+          infer: true,
+        });
+        return new GcsStorageProvider(bucketName);
       },
     },
   ],

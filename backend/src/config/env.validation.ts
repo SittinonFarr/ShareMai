@@ -1,14 +1,17 @@
 export type StorageDriver = 'local' | 'gcs';
 
-export interface EnvConfig {
-  NODE_ENV: string;
-  PORT: number;
+export interface DatabaseEnvConfig {
   DB_HOST: string;
   DB_PORT: number;
   DB_USERNAME: string;
   DB_PASSWORD: string;
   DB_NAME: string;
   DB_SOCKET_PATH: string;
+}
+
+export interface EnvConfig extends DatabaseEnvConfig {
+  NODE_ENV: string;
+  PORT: number;
   STORAGE_DRIVER: StorageDriver;
   LOCAL_STORAGE_DIR: string;
   GCS_BUCKET_NAME: string;
@@ -62,10 +65,9 @@ function validateUrl(value: string, key: string): void {
   }
 }
 
-export function validateEnv(raw: Record<string, unknown>): EnvConfig {
-  const nodeEnv = readString(raw, 'NODE_ENV') || 'development';
-  const port = parsePort(raw, 'PORT', 3000);
-
+export function validateDatabaseEnv(
+  raw: Record<string, unknown>,
+): DatabaseEnvConfig {
   const dbSocketPath = readString(raw, 'DB_SOCKET_PATH');
   const dbHost = readString(raw, 'DB_HOST');
   if (!dbSocketPath && !dbHost) {
@@ -77,6 +79,21 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
   const dbUsername = requireString(raw, 'DB_USERNAME');
   const dbPassword = requireString(raw, 'DB_PASSWORD');
   const dbName = requireString(raw, 'DB_NAME');
+
+  return {
+    DB_HOST: dbHost,
+    DB_PORT: dbPort,
+    DB_USERNAME: dbUsername,
+    DB_PASSWORD: dbPassword,
+    DB_NAME: dbName,
+    DB_SOCKET_PATH: dbSocketPath,
+  };
+}
+
+export function validateEnv(raw: Record<string, unknown>): EnvConfig {
+  const nodeEnv = readString(raw, 'NODE_ENV') || 'development';
+  const port = parsePort(raw, 'PORT', 3000);
+  const db = validateDatabaseEnv(raw);
 
   const rawDriver = readString(raw, 'STORAGE_DRIVER');
   if (rawDriver !== 'local' && rawDriver !== 'gcs') {
@@ -119,12 +136,7 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
   return {
     NODE_ENV: nodeEnv,
     PORT: port,
-    DB_HOST: dbHost,
-    DB_PORT: dbPort,
-    DB_USERNAME: dbUsername,
-    DB_PASSWORD: dbPassword,
-    DB_NAME: dbName,
-    DB_SOCKET_PATH: dbSocketPath,
+    ...db,
     STORAGE_DRIVER: storageDriver,
     LOCAL_STORAGE_DIR: localStorageDir,
     GCS_BUCKET_NAME: gcsBucketName,
