@@ -6,9 +6,9 @@ const baseLocalEnv: Record<string, unknown> = {
   PORT: '3000',
   DB_HOST: 'postgres',
   DB_PORT: '5432',
-  DB_USERNAME: 'tempdrive',
-  DB_PASSWORD: 'tempdrive_dev_password',
-  DB_NAME: 'tempdrive',
+  DB_USERNAME: 'sharemai',
+  DB_PASSWORD: 'sharemai_dev_password',
+  DB_NAME: 'sharemai',
   STORAGE_DRIVER: 'local',
   LOCAL_STORAGE_DIR: '/app/storage',
   JWT_SECRET: 'super_secret_jwt_key_for_testing_123456',
@@ -92,10 +92,10 @@ describe('validateEnv', () => {
 
     const validGcs = validateEnv({
       ...gcsEnv,
-      GCS_BUCKET_NAME: 'tempdrive-private-bucket',
+      GCS_BUCKET_NAME: 'sharemai-private-bucket',
     });
     expect(validGcs.STORAGE_DRIVER).toBe('gcs');
-    expect(validGcs.GCS_BUCKET_NAME).toBe('tempdrive-private-bucket');
+    expect(validGcs.GCS_BUCKET_NAME).toBe('sharemai-private-bucket');
   });
 
   it('rejects unsupported STORAGE_DRIVER values', () => {
@@ -120,9 +120,9 @@ describe('buildTypeOrmOptions', () => {
     expect(options.type).toBe('postgres');
     expect(options.host).toBe('postgres');
     expect(options.port).toBe(5432);
-    expect(options.username).toBe('tempdrive');
-    expect(options.password).toBe('tempdrive_dev_password');
-    expect(options.database).toBe('tempdrive');
+    expect(options.username).toBe('sharemai');
+    expect(options.password).toBe('sharemai_dev_password');
+    expect(options.database).toBe('sharemai');
     expect(options.synchronize).toBe(false);
   });
 

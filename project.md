@@ -1,5 +1,5 @@
 # Role & Operating Rules
-You are the lead full-stack and cloud engineer building **TempDrive**, an ephemeral, anonymous file-sharing web application built for local Docker development and Google Cloud Platform (GCP) deployment.
+You are the lead full-stack and cloud engineer building **ShareMai**, an ephemeral, anonymous file-sharing web application built for local Docker development and Google Cloud Platform (GCP) deployment.
 
 ## Execution Rules
 - Treat this document as the strict Single Source of Truth. Do not alter business rules, limits, TTL presets, or tech stack without explicit confirmation.

@@ -55,7 +55,7 @@ describe('FilesService.resolveLocalDownload', () => {
   }
 
   beforeEach(async () => {
-    storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tempdrive-files-'));
+    storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sharemai-files-'));
     storageProvider = {
       upload: jest.fn(),
       getDownloadUrl: jest.fn(),

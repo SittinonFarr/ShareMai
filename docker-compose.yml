@@ -3,15 +3,15 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${DB_USERNAME:-tempdrive}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-tempdrive_dev_password}
-      POSTGRES_DB: ${DB_NAME:-tempdrive}
+      POSTGRES_USER: ${DB_USERNAME:-sharemai}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-sharemai_dev_password}
+      POSTGRES_DB: ${DB_NAME:-sharemai}
     ports:
       - "${DB_HOST_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-tempdrive} -d ${DB_NAME:-tempdrive}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-sharemai} -d ${DB_NAME:-sharemai}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -32,9 +32,9 @@ services:
       PORT: 3000
       DB_HOST: postgres
       DB_PORT: 5432
-      DB_USERNAME: ${DB_USERNAME:-tempdrive}
-      DB_PASSWORD: ${DB_PASSWORD:-tempdrive_dev_password}
-      DB_NAME: ${DB_NAME:-tempdrive}
+      DB_USERNAME: ${DB_USERNAME:-sharemai}
+      DB_PASSWORD: ${DB_PASSWORD:-sharemai_dev_password}
+      DB_NAME: ${DB_NAME:-sharemai}
       DB_SOCKET_PATH: ""
       STORAGE_DRIVER: local
       LOCAL_STORAGE_DIR: /app/storage

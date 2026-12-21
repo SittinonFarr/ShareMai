@@ -50,16 +50,16 @@ describe('Folder access (e2e)', () => {
 
   beforeAll(async () => {
     storageDir = await fs.mkdtemp(
-      path.join(os.tmpdir(), 'tempdrive-access-e2e-'),
+      path.join(os.tmpdir(), 'sharemai-access-e2e-'),
     );
     process.env.NODE_ENV = 'test';
     process.env.PORT = '3000';
     process.env.DB_HOST = process.env.TEST_DB_HOST || '127.0.0.1';
     process.env.DB_PORT = process.env.TEST_DB_PORT || '5433';
-    process.env.DB_USERNAME = process.env.TEST_DB_USERNAME || 'tempdrive';
+    process.env.DB_USERNAME = process.env.TEST_DB_USERNAME || 'sharemai';
     process.env.DB_PASSWORD =
-      process.env.TEST_DB_PASSWORD || 'tempdrive_dev_password';
-    process.env.DB_NAME = process.env.TEST_DB_NAME || 'tempdrive';
+      process.env.TEST_DB_PASSWORD || 'sharemai_dev_password';
+    process.env.DB_NAME = process.env.TEST_DB_NAME || 'sharemai';
     process.env.DB_SOCKET_PATH = '';
     process.env.STORAGE_DRIVER = 'local';
     process.env.LOCAL_STORAGE_DIR = storageDir;

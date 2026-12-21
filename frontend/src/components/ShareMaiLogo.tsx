@@ -1,11 +1,11 @@
 import { useId } from 'react';
 
-interface SheareMaiLogoProps {
+interface ShareMaiLogoProps {
   className?: string;
   size?: number;
 }
 
-export function SheareMaiLogo({ className, size = 28 }: SheareMaiLogoProps) {
+export function ShareMaiLogo({ className, size = 28 }: ShareMaiLogoProps) {
   const maskId = useId();
 
   return (

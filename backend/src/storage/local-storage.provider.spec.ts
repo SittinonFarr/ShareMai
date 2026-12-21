@@ -13,7 +13,7 @@ describe('LocalStorageProvider', () => {
   let provider: LocalStorageProvider;
 
   beforeEach(async () => {
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tempdrive-storage-'));
+    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sharemai-storage-'));
     jwtService = new JwtService({ secret: JWT_SECRET });
     provider = new LocalStorageProvider(tempDir, PUBLIC_API_URL, jwtService);
   });
@@ -24,7 +24,7 @@ describe('LocalStorageProvider', () => {
 
   it('uploads bytes to nested directories under LOCAL_STORAGE_DIR', async () => {
     const key = 'folders/folder-1/file-1-hello.txt';
-    const content = Buffer.from('hello tempdrive');
+    const content = Buffer.from('hello sharemai');
 
     await provider.upload(key, content, 'text/plain');
 

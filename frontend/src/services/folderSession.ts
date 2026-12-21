@@ -1,4 +1,4 @@
-const SESSION_KEY_PREFIX = 'tempdrive:folder-token:';
+const SESSION_KEY_PREFIX = 'sharemai:folder-token:';
 
 export function saveFolderToken(folderName: string, token: string): void {
   try {
