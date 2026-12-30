@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
+import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { UserEntity } from '../database/entities/user.entity';
 
 export interface UpsertUserInput {
@@ -47,10 +48,19 @@ export class UsersService {
   constructor(
     @InjectRepository(UserEntity)
     private readonly usersRepository: Repository<UserEntity>,
+    @Optional()
+    @InjectRepository(FolderMemberEntity)
+    private readonly folderMembersRepository?: Repository<FolderMemberEntity>,
   ) {}
 
   async findById(id: string): Promise<UserEntity | null> {
     return this.usersRepository.findOne({ where: { id } });
+  }
+
+  async findByEmail(email: string): Promise<UserEntity | null> {
+    return this.usersRepository.findOne({
+      where: { email: email.trim().toLowerCase() },
+    });
   }
 
   async upsertUser(input: UpsertUserInput): Promise<UserEntity> {
@@ -69,26 +79,40 @@ export class UsersService {
       normalized.googleSub,
       normalized.email,
     );
+    let savedUser: UserEntity;
     if (existing) {
-      return this.applyProfileAndSave(existing, normalized);
+      savedUser = await this.applyProfileAndSave(existing, normalized);
+    } else {
+      const created = this.usersRepository.create(normalized);
+      try {
+        savedUser = await this.usersRepository.save(created);
+      } catch (err) {
+        if (!isUniqueViolation(err)) {
+          throw err;
+        }
+        const raced = await this.findBySubOrEmail(
+          normalized.googleSub,
+          normalized.email,
+        );
+        if (!raced) {
+          throw err;
+        }
+        savedUser = await this.applyProfileAndSave(raced, normalized);
+      }
     }
 
-    const created = this.usersRepository.create(normalized);
-    try {
-      return await this.usersRepository.save(created);
-    } catch (err) {
-      if (!isUniqueViolation(err)) {
-        throw err;
-      }
-      const raced = await this.findBySubOrEmail(
-        normalized.googleSub,
-        normalized.email,
-      );
-      if (!raced) {
-        throw err;
-      }
-      return this.applyProfileAndSave(raced, normalized);
+    await this.linkPendingMemberships(savedUser);
+    return savedUser;
+  }
+
+  private async linkPendingMemberships(user: UserEntity): Promise<void> {
+    if (!this.folderMembersRepository) {
+      return;
     }
+    await this.folderMembersRepository.update(
+      { email: user.email, userId: IsNull() },
+      { userId: user.id },
+    );
   }
 
   private async findBySubOrEmail(

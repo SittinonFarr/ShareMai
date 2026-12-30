@@ -8,17 +8,21 @@ import {
 
 describe('routeOrder', () => {
   describe('getRouteSlot', () => {
-    it('maps /upload and nested upload paths to the upload slot', () => {
-      assert.equal(getRouteSlot('/upload'), ROUTE_SLOTS.upload);
-      assert.equal(getRouteSlot('/upload/'), ROUTE_SLOTS.upload);
-      assert.equal(getRouteSlot('/upload/new'), ROUTE_SLOTS.upload);
+    it('maps / and fallback paths to the dashboard slot', () => {
+      assert.equal(getRouteSlot('/'), ROUTE_SLOTS.dashboard);
+      assert.equal(getRouteSlot('/unknown'), ROUTE_SLOTS.dashboard);
     });
 
-    it('maps /, /search, and fallback paths to the search slot', () => {
-      assert.equal(getRouteSlot('/'), ROUTE_SLOTS.search);
+    it('maps /create and legacy /upload paths to the create slot', () => {
+      assert.equal(getRouteSlot('/create'), ROUTE_SLOTS.create);
+      assert.equal(getRouteSlot('/create/'), ROUTE_SLOTS.create);
+      assert.equal(getRouteSlot('/upload'), ROUTE_SLOTS.create);
+      assert.equal(getRouteSlot('/upload/new'), ROUTE_SLOTS.create);
+    });
+
+    it('maps /search paths to the search slot', () => {
       assert.equal(getRouteSlot('/search'), ROUTE_SLOTS.search);
       assert.equal(getRouteSlot('/search/'), ROUTE_SLOTS.search);
-      assert.equal(getRouteSlot('/unknown'), ROUTE_SLOTS.search);
     });
 
     it('maps /folder/:name paths to the folder slot', () => {
@@ -37,8 +41,8 @@ describe('routeOrder', () => {
 
     it('returns null for non-folder paths', () => {
       assert.equal(extractFolderName('/'), null);
+      assert.equal(extractFolderName('/create'), null);
       assert.equal(extractFolderName('/search'), null);
-      assert.equal(extractFolderName('/upload'), null);
       assert.equal(extractFolderName('/folder'), null);
       assert.equal(extractFolderName('/folder/'), null);
     });

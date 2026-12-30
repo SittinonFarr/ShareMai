@@ -1,21 +1,30 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from '../auth/auth.module';
-import { FolderJwtGuard } from '../common/guards/folder-jwt.guard';
+import { RoomAccessGuard } from '../common/guards/room-access.guard';
 import { FileEntity } from '../database/entities/file.entity';
+import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
+import { UserEntity } from '../database/entities/user.entity';
 import { StorageModule } from '../storage/storage.module';
+import { UsersModule } from '../users/users.module';
 import { FoldersController } from './folders.controller';
 import { FoldersService } from './folders.service';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([FolderEntity, FileEntity]),
+    TypeOrmModule.forFeature([
+      FolderEntity,
+      FolderMemberEntity,
+      FileEntity,
+      UserEntity,
+    ]),
     StorageModule,
     AuthModule,
+    UsersModule,
   ],
   controllers: [FoldersController],
-  providers: [FoldersService, FolderJwtGuard],
-  exports: [FoldersService, FolderJwtGuard],
+  providers: [FoldersService, RoomAccessGuard],
+  exports: [FoldersService, RoomAccessGuard, TypeOrmModule],
 })
 export class FoldersModule {}

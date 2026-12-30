@@ -3,10 +3,15 @@ import {
   CreateDateColumn,
   Entity,
   Index,
+  JoinColumn,
+  ManyToOne,
   OneToMany,
   PrimaryGeneratedColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 import { FileEntity } from './file.entity';
+import { FolderMemberEntity } from './folder-member.entity';
+import { UserEntity } from './user.entity';
 
 @Entity({ name: 'folders' })
 export class FolderEntity {
@@ -16,19 +21,32 @@ export class FolderEntity {
   @Column({ type: 'varchar', length: 100, unique: true })
   name: string;
 
-  @Column({ name: 'password_hash', type: 'text' })
-  passwordHash: string;
+  @Column({ type: 'varchar', length: 500, default: '' })
+  description: string;
 
-  @Column({ name: 'ttl_minutes', type: 'smallint' })
-  ttlMinutes: number;
+  @Index('idx_folders_owner_id')
+  @Column({ name: 'owner_id', type: 'uuid' })
+  ownerId: string;
 
-  @Index('idx_folders_expires_at')
-  @Column({ name: 'expires_at', type: 'timestamptz' })
-  expiresAt: Date;
+  @ManyToOne(() => UserEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'owner_id' })
+  owner: UserEntity;
+
+  @Column({ name: 'is_searchable', type: 'boolean', default: false })
+  isSearchable: boolean;
+
+  @Column({ name: 'password_hash', type: 'text', nullable: true })
+  passwordHash: string | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
+
   @OneToMany(() => FileEntity, (file) => file.folder)
   files: FileEntity[];
+
+  @OneToMany(() => FolderMemberEntity, (member) => member.folder)
+  members: FolderMemberEntity[];
 }

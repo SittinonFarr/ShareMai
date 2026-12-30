@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { FolderPage } from '../pages/FolderPage';
+import { CreateRoomPage } from '../pages/CreateRoomPage';
+import { DashboardPage } from '../pages/DashboardPage';
+import { RoomPage } from '../pages/RoomPage';
 import { SearchPage } from '../pages/SearchPage';
-import { UploadPage } from '../pages/UploadPage';
 import { checkHealth } from '../services/api';
-import { getUserInitials } from '../utils/userDisplay';
 import {
   ROUTE_SLOTS,
   extractFolderName,
   getRouteSlot,
   type PageSlot,
 } from '../utils/routeOrder';
+import { getUserInitials } from '../utils/userDisplay';
 import { ShareMaiLogo } from './ShareMaiLogo';
 import { WindmillLandscape } from './WindmillLandscape';
 
@@ -120,10 +121,9 @@ export function Layout() {
         ? 'API online'
         : 'API offline';
 
-  const isSearchActive =
-    location.pathname === '/' ||
-    location.pathname === '/search' ||
-    location.pathname.startsWith('/search/');
+  const isDashboardActive = activeSlot === ROUTE_SLOTS.dashboard;
+  const isCreateActive = activeSlot === ROUTE_SLOTS.create;
+  const isSearchActive = activeSlot === ROUTE_SLOTS.search;
 
   const isSlotVisible = (slot: PageSlot): boolean => {
     if (slot === activeSlot) {
@@ -140,7 +140,8 @@ export function Layout() {
   const getPanelClass = (slot: PageSlot) =>
     `slide-panel${isSlotVisible(slot) ? '' : ' slide-panel-collapsed'}`;
 
-  const renderUpload = isSlotVisible(ROUTE_SLOTS.upload);
+  const renderDashboard = isSlotVisible(ROUTE_SLOTS.dashboard);
+  const renderCreate = isSlotVisible(ROUTE_SLOTS.create);
   const renderSearch = isSlotVisible(ROUTE_SLOTS.search);
   const renderFolder =
     Boolean(mountedFolderName) && isSlotVisible(ROUTE_SLOTS.folder);
@@ -153,8 +154,18 @@ export function Layout() {
         <div className="navbar-inner">
           <div className="nav-left">
             <nav className="nav-links" aria-label="Main navigation">
-              <NavLink to="/upload" className="nav-link">
-                Upload
+              <NavLink
+                to="/"
+                end
+                className={`nav-link${isDashboardActive ? ' active' : ''}`}
+              >
+                Dashboard
+              </NavLink>
+              <NavLink
+                to="/create"
+                className={`nav-link${isCreateActive ? ' active' : ''}`}
+              >
+                New Room
               </NavLink>
               <NavLink
                 to="/search"
@@ -216,11 +227,21 @@ export function Layout() {
             style={{ transform: `translate3d(-${activeSlot * 100}%, 0, 0)` }}
           >
             <div
-              className={getPanelClass(ROUTE_SLOTS.upload)}
-              aria-hidden={activeSlot !== ROUTE_SLOTS.upload}
-              ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.upload)}
+              className={getPanelClass(ROUTE_SLOTS.dashboard)}
+              aria-hidden={activeSlot !== ROUTE_SLOTS.dashboard}
+              ref={(el) =>
+                setPanelInert(el, activeSlot !== ROUTE_SLOTS.dashboard)
+              }
             >
-              {renderUpload && <UploadPage />}
+              {renderDashboard && <DashboardPage />}
+            </div>
+
+            <div
+              className={getPanelClass(ROUTE_SLOTS.create)}
+              aria-hidden={activeSlot !== ROUTE_SLOTS.create}
+              ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.create)}
+            >
+              {renderCreate && <CreateRoomPage />}
             </div>
 
             <div
@@ -237,7 +258,7 @@ export function Layout() {
               ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.folder)}
             >
               {renderFolder && mountedFolderName && (
-                <FolderPage
+                <RoomPage
                   folderName={mountedFolderName}
                   isLeaving={activeSlot !== ROUTE_SLOTS.folder}
                 />

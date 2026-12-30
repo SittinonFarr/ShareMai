@@ -1,4 +1,5 @@
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
+import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { UserEntity } from '../database/entities/user.entity';
 import { UsersService } from './users.service';
 
@@ -100,5 +101,25 @@ describe('UsersService', () => {
     });
 
     expect(user.displayName).toBe('bob');
+  });
+
+  it('backfills pending pre-signup folder_members invitations matching the user email on login', async () => {
+    const { repo } = createInMemoryUsersRepo();
+    const memberRepo = {
+      update: jest.fn().mockResolvedValue({ affected: 1 }),
+    } as unknown as Repository<FolderMemberEntity>;
+    const service = new UsersService(repo, memberRepo);
+
+    const user = await service.upsertUser({
+      googleSub: 'dev:bob@sharemai.local',
+      email: 'BOB@ShareMai.local',
+      displayName: 'Bob',
+      avatarUrl: null,
+    });
+
+    expect(memberRepo.update).toHaveBeenCalledWith(
+      { email: 'bob@sharemai.local', userId: IsNull() },
+      { userId: user.id },
+    );
   });
 });

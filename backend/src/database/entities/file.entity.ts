@@ -6,8 +6,10 @@ import {
   JoinColumn,
   ManyToOne,
   PrimaryGeneratedColumn,
+  UpdateDateColumn,
 } from 'typeorm';
 import { FolderEntity } from './folder.entity';
+import { UserEntity } from './user.entity';
 
 @Entity({ name: 'files' })
 export class FileEntity {
@@ -24,8 +26,18 @@ export class FileEntity {
   @JoinColumn({ name: 'folder_id' })
   folder: FolderEntity;
 
+  @Column({ name: 'uploaded_by_user_id', type: 'uuid' })
+  uploadedByUserId: string;
+
+  @ManyToOne(() => UserEntity)
+  @JoinColumn({ name: 'uploaded_by_user_id' })
+  uploadedByUser: UserEntity;
+
   @Column({ name: 'original_name', type: 'varchar', length: 255 })
   originalName: string;
+
+  @Column({ type: 'varchar', length: 500, default: '' })
+  description: string;
 
   @Column({ name: 'storage_key', type: 'text' })
   storageKey: string;
@@ -38,4 +50,7 @@ export class FileEntity {
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
+
+  @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
+  updatedAt: Date;
 }

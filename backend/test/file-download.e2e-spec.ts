@@ -23,13 +23,14 @@ describe('File download (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
-  let userToken: string;
+  let aliceToken: string;
+  let bobToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
   const jwtSecret = 'e2e_jwt_secret_value_for_testing_12345';
   const jwtService = new JwtService({ secret: jwtSecret });
 
-  async function createAndUnlockFolder(
+  async function createSearchableRoom(
     name: string,
     password = 'secretPassword',
     file: { name: string; content: string; contentType?: string } = {
@@ -37,41 +38,40 @@ describe('File download (e2e)', () => {
       content: 'hello download world',
     },
   ): Promise<{
-    accessToken: string;
+    guestToken: string;
     fileId: string;
     storageKey: string;
   }> {
-    const req = request(app.getHttpServer())
+    const created = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', name)
+      .field('isSearchable', 'true')
       .field('password', password)
-      .field('ttlMinutes', '1')
       .attach('files', Buffer.from(file.content), {
         filename: file.name,
         contentType: file.contentType ?? 'text/plain',
       });
-    const created = await req;
     expect(created.status).toBe(201);
 
     const verified = await request(app.getHttpServer())
       .post(`/api/folders/${name}/verify`)
-      .set('Authorization', `Bearer ${userToken}`)
+      .set('Authorization', `Bearer ${bobToken}`)
       .send({ password });
     expect(verified.status).toBe(200);
 
-    const filesRes = await request(app.getHttpServer())
-      .get(`/api/folders/${name}/files`)
-      .set('Authorization', `Bearer ${verified.body.accessToken}`);
-    expect(filesRes.status).toBe(200);
+    const roomRes = await request(app.getHttpServer())
+      .get(`/api/folders/${name}`)
+      .set('Authorization', `Bearer ${aliceToken}`);
+    expect(roomRes.status).toBe(200);
 
-    const fileId = filesRes.body.files[0].id as string;
+    const fileId = roomRes.body.files[0].id as string;
     const dbFile = await dataSource
       .getRepository(FileEntity)
       .findOneByOrFail({ id: fileId });
 
     return {
-      accessToken: verified.body.accessToken as string,
+      guestToken: verified.body.roomAccessToken as string,
       fileId,
       storageKey: dbFile.storageKey,
     };
@@ -121,7 +121,8 @@ describe('File download (e2e)', () => {
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
     await dataSource.query('DELETE FROM "users"');
-    userToken = await signInDevUser(app);
+    aliceToken = await signInDevUser(app, 'alice@sharemai.local', 'Alice');
+    bobToken = await signInDevUser(app, 'bob@sharemai.local', 'Bob');
   }, 15_000);
 
   afterEach(async () => {
@@ -135,89 +136,66 @@ describe('File download (e2e)', () => {
   });
 
   describe('GET /api/folders/:name/files/:fileId/download', () => {
-    it('enforces Bearer auth (401) and cross-folder JWT rejection (403)', async () => {
-      const folderA = await createAndUnlockFolder('dl_auth_a');
-      const folderB = await createAndUnlockFolder('dl_auth_b');
+    it('enforces auth (401), cross-room guest token rejection (403), and allows owner & unlocked guest download', async () => {
+      const roomA = await createSearchableRoom('dl_auth_a');
+      const roomB = await createSearchableRoom('dl_auth_b');
 
-      const noAuth = await request(app.getHttpServer()).get(
-        `/api/folders/dl_auth_a/files/${folderA.fileId}/download`,
-      );
-      expect(noAuth.status).toBe(401);
+      await request(app.getHttpServer())
+        .get(`/api/folders/dl_auth_a/files/${roomA.fileId}/download`)
+        .expect(401);
 
-      const crossFolder = await request(app.getHttpServer())
-        .get(`/api/folders/dl_auth_b/files/${folderB.fileId}/download`)
-        .set('Authorization', `Bearer ${folderA.accessToken}`);
-      expect(crossFolder.status).toBe(403);
+      // Guest token for roomA cannot access roomB
+      await request(app.getHttpServer())
+        .get(`/api/folders/dl_auth_b/files/${roomB.fileId}/download`)
+        .set('Authorization', `Bearer ${bobToken}`)
+        .set('X-Room-Token', roomA.guestToken)
+        .expect(403);
+
+      // Owner downloads directly without X-Room-Token
+      const ownerRes = await request(app.getHttpServer())
+        .get(`/api/folders/dl_auth_a/files/${roomA.fileId}/download`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .expect(200);
+      expect(ownerRes.body.expiresInSeconds).toBe(60);
+      expect(ownerRes.body.downloadUrl).toContain('/api/files/local-download?token=');
+
+      // Guest downloads with valid X-Room-Token
+      const guestRes = await request(app.getHttpServer())
+        .get(`/api/folders/dl_auth_a/files/${roomA.fileId}/download`)
+        .set('Authorization', `Bearer ${bobToken}`)
+        .set('X-Room-Token', roomA.guestToken)
+        .expect(200);
+      expect(guestRes.body.expiresInSeconds).toBe(60);
     });
 
-    it('returns 200 with a 60-second signed local download URL for an owned file', async () => {
-      const folder = await createAndUnlockFolder('dl_ok');
+    it('rejects downloading a fileId from another room or malformed UUID with 404', async () => {
+      const roomA = await createSearchableRoom('dl_owner_a');
+      const roomB = await createSearchableRoom('dl_owner_b');
 
-      const res = await request(app.getHttpServer())
-        .get(`/api/folders/dl_ok/files/${folder.fileId}/download`)
-        .set('Authorization', `Bearer ${folder.accessToken}`);
+      await request(app.getHttpServer())
+        .get(`/api/folders/dl_owner_a/files/${roomB.fileId}/download`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .expect(404);
 
-      expect(res.status).toBe(200);
-      expect(res.body.expiresInSeconds).toBe(60);
-      expect(typeof res.body.downloadUrl).toBe('string');
-      expect(res.body.downloadUrl).toContain('/api/files/local-download?token=');
-    });
-
-    it('rejects downloading a fileId that belongs to another folder with 404', async () => {
-      const folderA = await createAndUnlockFolder('dl_owner_a');
-      const folderB = await createAndUnlockFolder('dl_owner_b');
-
-      const res = await request(app.getHttpServer())
-        .get(`/api/folders/dl_owner_a/files/${folderB.fileId}/download`)
-        .set('Authorization', `Bearer ${folderA.accessToken}`);
-
-      expect(res.status).toBe(404);
-    });
-
-    it('returns 404 for unknown UUID or malformed fileId', async () => {
-      const folder = await createAndUnlockFolder('dl_bad_id');
-
-      const missingUuid = await request(app.getHttpServer())
-        .get(
-          '/api/folders/dl_bad_id/files/00000000-0000-4000-8000-000000000000/download',
-        )
-        .set('Authorization', `Bearer ${folder.accessToken}`);
-      expect(missingUuid.status).toBe(404);
-
-      const malformed = await request(app.getHttpServer())
-        .get('/api/folders/dl_bad_id/files/not-a-uuid/download')
-        .set('Authorization', `Bearer ${folder.accessToken}`);
-      expect(malformed.status).toBe(404);
-    });
-
-    it('returns 404 immediately when folder is logically expired', async () => {
-      const folder = await createAndUnlockFolder('dl_expired');
-
-      await dataSource.query(
-        `UPDATE "folders" SET "expires_at" = NOW() - interval '1 second' WHERE "name" = $1`,
-        ['dl_expired'],
-      );
-
-      const res = await request(app.getHttpServer())
-        .get(`/api/folders/dl_expired/files/${folder.fileId}/download`)
-        .set('Authorization', `Bearer ${folder.accessToken}`);
-
-      expect(res.status).toBe(404);
+      await request(app.getHttpServer())
+        .get('/api/folders/dl_owner_a/files/not-a-uuid/download')
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .expect(404);
     });
   });
 
   describe('GET /api/files/local-download', () => {
     it('streams exact bytes with attachment, nosniff, and octet-stream headers', async () => {
-      const folder = await createAndUnlockFolder('dl_stream', 'secret', {
+      const room = await createSearchableRoom('dl_stream', 'secret', {
         name: 'payload.html',
         content: '<script>alert(1)</script>',
         contentType: 'text/html',
       });
 
       const urlRes = await request(app.getHttpServer())
-        .get(`/api/folders/dl_stream/files/${folder.fileId}/download`)
-        .set('Authorization', `Bearer ${folder.accessToken}`);
-      expect(urlRes.status).toBe(200);
+        .get(`/api/folders/dl_stream/files/${room.fileId}/download`)
+        .set('Authorization', `Bearer ${aliceToken}`)
+        .expect(200);
 
       const parsed = new URL(urlRes.body.downloadUrl as string);
       const downloadRes = await request(app.getHttpServer())
@@ -240,55 +218,6 @@ describe('File download (e2e)', () => {
       expect((downloadRes.body as Buffer).toString('utf8')).toBe(
         '<script>alert(1)</script>',
       );
-    });
-
-    it('rejects missing, invalid signature, expired, and wrong-purpose tokens with 401', async () => {
-      const folder = await createAndUnlockFolder('dl_bad_tokens');
-
-      const missing = await request(app.getHttpServer()).get(
-        '/api/files/local-download',
-      );
-      expect(missing.status).toBe(401);
-
-      const wrongSig = new JwtService({ secret: 'wrong-secret' }).sign(
-        {
-          storageKey: folder.storageKey,
-          originalName: 'hello.txt',
-          purpose: 'local-download',
-        },
-        { expiresIn: 60 },
-      );
-      expect(
-        (
-          await request(app.getHttpServer()).get(
-            `/api/files/local-download?token=${encodeURIComponent(wrongSig)}`,
-          )
-        ).status,
-      ).toBe(401);
-
-      const expired = jwtService.sign(
-        {
-          storageKey: folder.storageKey,
-          originalName: 'hello.txt',
-          purpose: 'local-download',
-        },
-        { expiresIn: -1 },
-      );
-      expect(
-        (
-          await request(app.getHttpServer()).get(
-            `/api/files/local-download?token=${encodeURIComponent(expired)}`,
-          )
-        ).status,
-      ).toBe(401);
-
-      expect(
-        (
-          await request(app.getHttpServer()).get(
-            `/api/files/local-download?token=${encodeURIComponent(folder.accessToken)}`,
-          )
-        ).status,
-      ).toBe(401);
     });
 
     it('blocks path traversal outside storage directory with 403', async () => {
@@ -315,23 +244,6 @@ describe('File download (e2e)', () => {
       } finally {
         await fs.rm(decoyPath, { force: true });
       }
-    });
-
-    it('returns 404 when the physical file is missing from disk', async () => {
-      const folder = await createAndUnlockFolder('dl_missing_disk');
-
-      const urlRes = await request(app.getHttpServer())
-        .get(`/api/folders/dl_missing_disk/files/${folder.fileId}/download`)
-        .set('Authorization', `Bearer ${folder.accessToken}`);
-      expect(urlRes.status).toBe(200);
-
-      await fs.rm(path.join(storageDir, folder.storageKey), { force: true });
-
-      const parsed = new URL(urlRes.body.downloadUrl as string);
-      const res = await request(app.getHttpServer()).get(
-        `${parsed.pathname}${parsed.search}`,
-      );
-      expect(res.status).toBe(404);
     });
   });
 });

@@ -1,6 +1,8 @@
 import {
+  BadRequestException,
   ForbiddenException,
   NotFoundException,
+  PayloadTooLargeException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -8,18 +10,49 @@ import { JwtService } from '@nestjs/jwt';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Repository } from 'typeorm';
-import { LOCAL_DOWNLOAD_TOKEN_PURPOSE } from '../common/constants';
+import { DataSource, Repository } from 'typeorm';
+import {
+  LOCAL_DOWNLOAD_TOKEN_PURPOSE,
+  MAX_ACTIVE_FILES_PER_ROOM,
+  MAX_FILE_SIZE_BYTES,
+  MAX_ROOM_STORAGE_BYTES,
+} from '../common/constants';
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
+import { UserEntity } from '../database/entities/user.entity';
 import { StorageProvider } from '../storage/storage.interface';
 import { FilesService } from './files.service';
 
-describe('FilesService.resolveLocalDownload', () => {
+function makeFile(name: string, size: number): Express.Multer.File {
+  return {
+    fieldname: 'files',
+    originalname: name,
+    encoding: '7bit',
+    mimetype: 'text/plain',
+    size,
+    buffer: Buffer.alloc(Math.min(size, 16), 65),
+    stream: undefined as never,
+    destination: '',
+    filename: '',
+    path: '',
+  };
+}
+
+describe('FilesService', () => {
   const jwtService = new JwtService({ secret: 'test-secret' });
   let storageDir: string;
   let storageProvider: jest.Mocked<StorageProvider>;
-  let fileRepo: jest.Mocked<Repository<FileEntity>>;
+  let fileRepo: {
+    findOne: jest.Mock;
+    save: jest.Mock;
+  };
+  let userRepo: {
+    findOne: jest.Mock;
+  };
+  let dataSource: {
+    query: jest.Mock;
+    transaction: jest.Mock;
+  };
 
   function makeService(driver: 'local' | 'gcs' = 'local'): FilesService {
     const configService = {
@@ -31,7 +64,9 @@ describe('FilesService.resolveLocalDownload', () => {
     } as unknown as ConfigService<EnvConfig, true>;
 
     return new FilesService(
-      fileRepo,
+      dataSource as unknown as DataSource,
+      fileRepo as unknown as Repository<FileEntity>,
+      userRepo as unknown as Repository<UserEntity>,
       storageProvider,
       jwtService,
       configService,
@@ -57,94 +92,238 @@ describe('FilesService.resolveLocalDownload', () => {
   beforeEach(async () => {
     storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sharemai-files-'));
     storageProvider = {
-      upload: jest.fn(),
+      upload: jest.fn().mockResolvedValue(undefined),
       getDownloadUrl: jest.fn(),
-      deleteObjects: jest.fn(),
+      deleteObjects: jest.fn().mockResolvedValue(undefined),
     };
     fileRepo = {
-      createQueryBuilder: jest.fn(),
-    } as unknown as jest.Mocked<Repository<FileEntity>>;
+      findOne: jest.fn(),
+      save: jest.fn(async (entity) => entity),
+    };
+    userRepo = {
+      findOne: jest.fn().mockResolvedValue({
+        id: 'u1',
+        email: 'alice@sharemai.local',
+        displayName: 'Alice',
+        avatarUrl: null,
+      }),
+    };
+    dataSource = {
+      query: jest.fn().mockResolvedValue([{ file_count: 0, used_storage_bytes: 0 }]),
+      transaction: jest.fn(),
+    };
   });
 
   afterEach(async () => {
     await fs.rm(storageDir, { recursive: true, force: true });
   });
 
-  it('throws NotFoundException when STORAGE_DRIVER is not local', async () => {
-    const token = signDownloadToken('folders/f1/a.txt');
+  describe('uploadRoomFiles & FinOps quota', () => {
+    const user = { userId: 'u1', email: 'alice@sharemai.local' };
 
-    await expect(makeService('gcs').resolveLocalDownload(token)).rejects.toThrow(
-      NotFoundException,
-    );
-  });
-
-  it('throws UnauthorizedException for missing, invalid, expired, or wrong-purpose tokens', async () => {
-    const service = makeService('local');
-
-    await expect(service.resolveLocalDownload(undefined)).rejects.toThrow(
-      UnauthorizedException,
-    );
-    await expect(service.resolveLocalDownload('')).rejects.toThrow(
-      UnauthorizedException,
-    );
-    await expect(service.resolveLocalDownload('bad-token')).rejects.toThrow(
-      UnauthorizedException,
-    );
-
-    const wrongSecret = new JwtService({ secret: 'different-secret' });
-    await expect(
-      service.resolveLocalDownload(
-        signDownloadToken('folders/f1/a.txt', 'a.txt', 60, wrongSecret),
-      ),
-    ).rejects.toThrow(UnauthorizedException);
-
-    await expect(
-      service.resolveLocalDownload(signDownloadToken('folders/f1/a.txt', 'a.txt', -1)),
-    ).rejects.toThrow(UnauthorizedException);
-
-    const folderJwt = jwtService.sign(
-      { folderId: 'folder-1', folderName: 'demo' },
-      { expiresIn: 60 },
-    );
-    await expect(service.resolveLocalDownload(folderJwt)).rejects.toThrow(
-      UnauthorizedException,
-    );
-  });
-
-  it('throws ForbiddenException when signed storageKey attempts path traversal', async () => {
-    const service = makeService('local');
-
-    for (const key of ['../outside.txt', 'folders/../../outside.txt']) {
+    it('rejects files > 10 MB with 413 before touching storage', async () => {
+      const service = makeService('local');
       await expect(
-        service.resolveLocalDownload(signDownloadToken(key, 'outside.txt')),
-      ).rejects.toThrow(ForbiddenException);
-    }
+        service.uploadRoomFiles('f1', user, [
+          makeFile('giant.bin', MAX_FILE_SIZE_BYTES + 1),
+        ]),
+      ).rejects.toThrow(PayloadTooLargeException);
+
+      expect(storageProvider.upload).not.toHaveBeenCalled();
+    });
+
+    it('rejects uploads pushing room past 50 active files with 413 before touching storage', async () => {
+      dataSource.query.mockResolvedValueOnce([
+        { file_count: MAX_ACTIVE_FILES_PER_ROOM, used_storage_bytes: 1024 },
+      ]);
+      const service = makeService('local');
+
+      await expect(
+        service.uploadRoomFiles('f1', user, [makeFile('extra.txt', 100)]),
+      ).rejects.toThrow(PayloadTooLargeException);
+
+      expect(storageProvider.upload).not.toHaveBeenCalled();
+    });
+
+    it('rejects uploads pushing room past 100 MB cap with 413 and remaining quota details', async () => {
+      const used = MAX_ROOM_STORAGE_BYTES - 1000;
+      dataSource.query.mockResolvedValueOnce([
+        { file_count: 10, used_storage_bytes: used },
+      ]);
+      const service = makeService('local');
+
+      let caught: unknown;
+      try {
+        await service.uploadRoomFiles('f1', user, [makeFile('overflow.bin', 1001)]);
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(PayloadTooLargeException);
+      const body = (caught as PayloadTooLargeException).getResponse() as Record<
+        string,
+        unknown
+      >;
+      expect(body.remainingStorageBytes).toBe(1000);
+      expect(body.maxStorageBytes).toBe(MAX_ROOM_STORAGE_BYTES);
+      expect(storageProvider.upload).not.toHaveBeenCalled();
+    });
+
+    it('rolls back uploaded storage objects if transactional re-check detects a concurrent 100 MB breach', async () => {
+      // Pre-flight sees plenty of room, then inside locked transaction another request filled it
+      dataSource.query.mockResolvedValueOnce([
+        { file_count: 5, used_storage_bytes: 50_000_000 },
+      ]);
+      dataSource.transaction.mockImplementationOnce(
+        async (cb: (manager: unknown) => Promise<unknown>) => {
+          const manager = {
+            query: jest
+              .fn()
+              .mockResolvedValueOnce([{ id: 'f1' }])
+              .mockResolvedValueOnce([
+                { file_count: 10, used_storage_bytes: MAX_ROOM_STORAGE_BYTES - 100 },
+              ]),
+            create: jest.fn(),
+            save: jest.fn(),
+          };
+          return cb(manager);
+        },
+      );
+
+      const service = makeService('local');
+      await expect(
+        service.uploadRoomFiles('f1', user, [makeFile('raced.bin', 500)]),
+      ).rejects.toThrow(PayloadTooLargeException);
+
+      expect(storageProvider.upload).toHaveBeenCalledTimes(1);
+      expect(storageProvider.deleteObjects).toHaveBeenCalledTimes(1);
+      expect(storageProvider.deleteObjects.mock.calls[0][0][0]).toContain(
+        'raced.bin',
+      );
+    });
   });
 
-  it('throws NotFoundException when file does not exist on disk', async () => {
-    const service = makeService('local');
-    await expect(
-      service.resolveLocalDownload(
-        signDownloadToken('folders/f1/missing.txt', 'missing.txt'),
-      ),
-    ).rejects.toThrow(NotFoundException);
+  describe('updateFileMetadata', () => {
+    it('updates sanitized originalName and description and rejects empty payloads', async () => {
+      const service = makeService('local');
+
+      await expect(service.updateFileMetadata('f1', 'file-1', {})).rejects.toThrow(
+        BadRequestException,
+      );
+
+      fileRepo.findOne.mockResolvedValueOnce({
+        id: 'file-1',
+        folderId: 'f1',
+        originalName: 'old.txt',
+        description: '',
+        mimeType: 'text/plain',
+        sizeBytes: 12,
+        uploadedByUserId: 'u1',
+        uploadedByUser: {
+          id: 'u1',
+          email: 'alice@sharemai.local',
+          displayName: 'Alice',
+          avatarUrl: null,
+        },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const updated = await service.updateFileMetadata('f1', 'file-1', {
+        originalName: '../renamed.txt',
+        description: 'Final draft',
+      });
+
+      expect(updated.originalName).toBe('renamed.txt');
+      expect(updated.description).toBe('Final draft');
+    });
   });
 
-  it('returns resolved path, attachment header, and size for a valid local file', async () => {
-    const relKey = 'folders/f1/hello.txt';
-    const fullPath = path.join(storageDir, relKey);
-    await fs.mkdir(path.dirname(fullPath), { recursive: true });
-    await fs.writeFile(fullPath, 'hello local download');
+  describe('resolveLocalDownload', () => {
+    it('throws NotFoundException when STORAGE_DRIVER is not local', async () => {
+      const token = signDownloadToken('rooms/f1/a.txt');
 
-    const service = makeService('local');
-    const result = await service.resolveLocalDownload(
-      signDownloadToken(relKey, 'hello.txt'),
-    );
-    expect(result.filePath).toBe(await fs.realpath(fullPath));
-    expect(result.sizeBytes).toBe(20);
-    expect(result.contentDisposition.startsWith('attachment; filename=')).toBe(
-      true,
-    );
-    expect(result.contentDisposition).toContain('"hello.txt"');
+      await expect(makeService('gcs').resolveLocalDownload(token)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('throws UnauthorizedException for missing, invalid, expired, or wrong-purpose tokens', async () => {
+      const service = makeService('local');
+
+      await expect(service.resolveLocalDownload(undefined)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.resolveLocalDownload('')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.resolveLocalDownload('bad-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+
+      const wrongSecret = new JwtService({ secret: 'different-secret' });
+      await expect(
+        service.resolveLocalDownload(
+          signDownloadToken('rooms/f1/a.txt', 'a.txt', 60, wrongSecret),
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      await expect(
+        service.resolveLocalDownload(
+          signDownloadToken('rooms/f1/a.txt', 'a.txt', -1),
+        ),
+      ).rejects.toThrow(UnauthorizedException);
+
+      const guestJwt = jwtService.sign(
+        {
+          purpose: 'room-guest',
+          userId: 'u1',
+          folderId: 'folder-1',
+          folderName: 'demo',
+          role: 'VIEWER',
+        },
+        { expiresIn: 60 },
+      );
+      await expect(service.resolveLocalDownload(guestJwt)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
+    it('throws ForbiddenException when signed storageKey attempts path traversal', async () => {
+      const service = makeService('local');
+
+      for (const key of ['../outside.txt', 'rooms/../../outside.txt']) {
+        await expect(
+          service.resolveLocalDownload(signDownloadToken(key, 'outside.txt')),
+        ).rejects.toThrow(ForbiddenException);
+      }
+    });
+
+    it('throws NotFoundException when file does not exist on disk', async () => {
+      const service = makeService('local');
+      await expect(
+        service.resolveLocalDownload(
+          signDownloadToken('rooms/f1/missing.txt', 'missing.txt'),
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('returns resolved path, attachment header, and size for a valid local file', async () => {
+      const relKey = 'rooms/f1/hello.txt';
+      const fullPath = path.join(storageDir, relKey);
+      await fs.mkdir(path.dirname(fullPath), { recursive: true });
+      await fs.writeFile(fullPath, 'hello local download');
+
+      const service = makeService('local');
+      const result = await service.resolveLocalDownload(
+        signDownloadToken(relKey, 'hello.txt'),
+      );
+      expect(result.filePath).toBe(await fs.realpath(fullPath));
+      expect(result.sizeBytes).toBe(20);
+      expect(result.contentDisposition.startsWith('attachment; filename=')).toBe(
+        true,
+      );
+      expect(result.contentDisposition).toContain('"hello.txt"');
+    });
   });
 });

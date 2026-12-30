@@ -1,28 +1,26 @@
 import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import {
+  MAX_FILES_PER_UPLOAD,
+  MAX_FILE_SIZE_BYTES,
+  formatBytes,
+} from '../utils/storageQuota';
 
-export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-export const MAX_FILES_PER_FOLDER = 5;
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${bytes} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+export { MAX_FILES_PER_UPLOAD, MAX_FILE_SIZE_BYTES, formatBytes };
 
 interface FileDropzoneProps {
   files: File[];
   onChange: (files: File[]) => void;
   disabled?: boolean;
+  optional?: boolean;
+  maxFiles?: number;
 }
 
 export function FileDropzone({
   files,
   onChange,
   disabled = false,
+  optional = false,
+  maxFiles = MAX_FILES_PER_UPLOAD,
 }: FileDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -62,7 +60,7 @@ export function FileDropzone({
     onChange(files.filter((_, i) => i !== index));
   };
 
-  const tooManyFiles = files.length > MAX_FILES_PER_FOLDER;
+  const tooManyFiles = files.length > maxFiles;
 
   return (
     <div className="dropzone-wrapper">
@@ -123,14 +121,15 @@ export function FileDropzone({
         </svg>
         <p className="dropzone-title">Drop files here, or click to browse</p>
         <p className="dropzone-hint">
-          1–{MAX_FILES_PER_FOLDER} files, up to 5 MB each
+          {optional ? `Optional: 0–${maxFiles}` : `1–${maxFiles}`} files per
+          upload, up to 10 MB each
         </p>
       </div>
 
       {tooManyFiles && (
         <p className="field-error">
-          Too many files selected ({files.length}/{MAX_FILES_PER_FOLDER}). Remove{' '}
-          {files.length - MAX_FILES_PER_FOLDER} file(s) before uploading.
+          Too many files selected ({files.length}/{maxFiles}). Remove{' '}
+          {files.length - maxFiles} file(s) before uploading.
         </p>
       )}
 
@@ -150,7 +149,7 @@ export function FileDropzone({
                   <span className="file-name">{file.name}</span>
                   <span className="file-size">{formatBytes(file.size)}</span>
                   {isTooLarge && (
-                    <span className="file-badge error">Exceeds 5 MB</span>
+                    <span className="file-badge error">Exceeds 10 MB</span>
                   )}
                   {isEmpty && (
                     <span className="file-badge error">Empty file</span>

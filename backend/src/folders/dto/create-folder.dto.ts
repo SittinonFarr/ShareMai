@@ -1,10 +1,34 @@
 import { Transform } from 'class-transformer';
-import { IsIn, IsString, Matches, MinLength } from 'class-validator';
 import {
-  ALLOWED_TTL_MINUTES,
+  IsBoolean,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+} from 'class-validator';
+import {
   FOLDER_NAME_REGEX,
-  TtlMinutes,
+  MAX_DESCRIPTION_LENGTH,
 } from '../../common/constants';
+
+function parseBooleanInput(value: unknown): unknown {
+  if (value === undefined || value === null || value === '') {
+    return false;
+  }
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1') {
+      return true;
+    }
+    if (normalized === 'false' || normalized === '0') {
+      return false;
+    }
+  }
+  return value;
+}
 
 export class CreateFolderDto {
   @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
@@ -15,19 +39,21 @@ export class CreateFolderDto {
   })
   name: string;
 
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MinLength(4)
-  password: string;
+  @MaxLength(MAX_DESCRIPTION_LENGTH)
+  description?: string;
 
-  @Transform(({ value }) =>
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && /^\d+$/.test(value)
-        ? Number(value)
-        : NaN,
-  )
-  @IsIn(ALLOWED_TTL_MINUTES, {
-    message: 'ttlMinutes must be one of: 1, 2, 5, 10',
-  })
-  ttlMinutes: TtlMinutes;
+  @IsOptional()
+  @Transform(({ value }) => parseBooleanInput(value))
+  @IsBoolean({ message: 'isSearchable must be a boolean' })
+  isSearchable?: boolean;
+
+  @IsOptional()
+  @IsString()
+  password?: string;
+
+  @IsOptional()
+  members?: unknown;
 }

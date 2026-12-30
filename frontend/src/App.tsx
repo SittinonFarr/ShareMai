@@ -53,7 +53,7 @@ export function App() {
             }
           />
           <Route
-            path="/search"
+            path="/create"
             element={
               <RequireAuth>
                 <Layout />
@@ -62,6 +62,14 @@ export function App() {
           />
           <Route
             path="/upload"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/search"
             element={
               <RequireAuth>
                 <Layout />

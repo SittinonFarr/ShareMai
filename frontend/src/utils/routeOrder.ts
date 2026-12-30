@@ -1,7 +1,8 @@
 export const ROUTE_SLOTS = {
-  upload: 0,
-  search: 1,
-  folder: 2,
+  dashboard: 0,
+  create: 1,
+  search: 2,
+  folder: 3,
 } as const;
 
 export type PageSlot = (typeof ROUTE_SLOTS)[keyof typeof ROUTE_SLOTS];
@@ -9,13 +10,21 @@ export type PageSlot = (typeof ROUTE_SLOTS)[keyof typeof ROUTE_SLOTS];
 const FOLDER_PATH_REGEX = /^\/folder\/([^/]+)\/?$/;
 
 export function getRouteSlot(pathname: string): PageSlot {
-  if (pathname === '/upload' || pathname.startsWith('/upload/')) {
-    return ROUTE_SLOTS.upload;
+  if (
+    pathname === '/create' ||
+    pathname.startsWith('/create/') ||
+    pathname === '/upload' ||
+    pathname.startsWith('/upload/')
+  ) {
+    return ROUTE_SLOTS.create;
+  }
+  if (pathname === '/search' || pathname.startsWith('/search/')) {
+    return ROUTE_SLOTS.search;
   }
   if (FOLDER_PATH_REGEX.test(pathname)) {
     return ROUTE_SLOTS.folder;
   }
-  return ROUTE_SLOTS.search;
+  return ROUTE_SLOTS.dashboard;
 }
 
 export function extractFolderName(pathname: string): string | null {

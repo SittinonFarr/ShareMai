@@ -1,5 +1,4 @@
 import {
-  Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
@@ -7,14 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
 import { EnvConfig } from '../config/env.validation';
-import { FolderEntity } from '../database/entities/folder.entity';
-import {
-  STORAGE_PROVIDER,
-  StorageProvider,
-} from '../storage/storage.interface';
 
 export interface CleanupResult {
   deletedFolders: number;
@@ -28,10 +20,6 @@ export class CleanupService implements OnApplicationBootstrap {
   private readonly logger = new Logger(CleanupService.name);
 
   constructor(
-    @InjectRepository(FolderEntity)
-    private readonly folderRepository: Repository<FolderEntity>,
-    @Inject(STORAGE_PROVIDER)
-    private readonly storageProvider: StorageProvider,
     private readonly configService: ConfigService<EnvConfig, true>,
     @Optional()
     private readonly schedulerRegistry?: SchedulerRegistry,
@@ -49,32 +37,13 @@ export class CleanupService implements OnApplicationBootstrap {
     }
   }
 
+  /**
+   * Permanent workspaces no longer auto-expire by TTL.
+   * Ticket #13 expands this sweeper to purge Soft-Deleted Trash items past purge_after
+   * and any QUARANTINED storage leftovers.
+   */
   async cleanupExpiredFolders(): Promise<CleanupResult> {
-    const expiredFolders = await this.folderRepository
-      .createQueryBuilder('folder')
-      .leftJoinAndSelect('folder.files', 'file')
-      .where('folder.expires_at <= NOW()')
-      .getMany();
-
-    let deletedFolders = 0;
-    let deletedFiles = 0;
-
-    for (const folder of expiredFolders) {
-      const files = folder.files ?? [];
-      const keys = files.map((file) => file.storageKey);
-
-      if (keys.length > 0) {
-        await this.storageProvider.deleteObjects(keys);
-      }
-
-      const result = await this.folderRepository.delete(folder.id);
-      if (result.affected && result.affected > 0) {
-        deletedFolders += 1;
-        deletedFiles += files.length;
-      }
-    }
-
-    return { deletedFolders, deletedFiles };
+    return { deletedFolders: 0, deletedFiles: 0 };
   }
 
   @Cron(CronExpression.EVERY_MINUTE, { name: LOCAL_CLEANUP_CRON_NAME })
@@ -85,14 +54,14 @@ export class CleanupService implements OnApplicationBootstrap {
 
     try {
       const result = await this.cleanupExpiredFolders();
-      if (result.deletedFolders > 0) {
+      if (result.deletedFolders > 0 || result.deletedFiles > 0) {
         this.logger.log(
-          `Cleaned up ${result.deletedFolders} expired folder(s) and ${result.deletedFiles} file(s)`,
+          `Cleaned up ${result.deletedFolders} folder(s) and ${result.deletedFiles} file(s)`,
         );
       }
     } catch (error) {
       this.logger.error(
-        'Local expiration cleanup failed',
+        'Local cleanup sweeper failed',
         error instanceof Error ? error.stack : String(error),
       );
     }

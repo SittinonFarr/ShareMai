@@ -2,12 +2,16 @@ import { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule, JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { Repository } from 'typeorm';
 import { configureApp } from '../app.setup';
 import { DevOnlyGuard } from '../common/guards/dev-only.guard';
+import { RoomAccessGuard } from '../common/guards/room-access.guard';
 import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { EnvConfig } from '../config/env.validation';
+import { FolderMemberEntity } from '../database/entities/folder-member.entity';
+import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
 import { FoldersController } from '../folders/folders.controller';
 import { FoldersService } from '../folders/folders.service';
@@ -62,13 +66,16 @@ async function createAuthTestApp(
   } as unknown as Repository<UserEntity>;
 
   const foldersServiceStub = {
+    listDashboardRooms: jest.fn(),
     createFolder: jest.fn(),
     checkFolderExists: jest.fn().mockResolvedValue({
       exists: true,
-      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      access: 'member',
+      requiresPassword: false,
+      role: 'OWNER',
     }),
     verifyFolderPassword: jest.fn(),
-    getFolderFiles: jest.fn(),
+    getRoomDetails: jest.fn(),
   };
 
   const moduleRef = await Test.createTestingModule({
@@ -78,6 +85,15 @@ async function createAuthTestApp(
       AuthService,
       DevOnlyGuard,
       UserJwtGuard,
+      RoomAccessGuard,
+      {
+        provide: getRepositoryToken(FolderEntity),
+        useValue: { findOne: jest.fn() },
+      },
+      {
+        provide: getRepositoryToken(FolderMemberEntity),
+        useValue: { findOne: jest.fn() },
+      },
       {
         provide: UsersService,
         useValue: new UsersService(usersRepo),

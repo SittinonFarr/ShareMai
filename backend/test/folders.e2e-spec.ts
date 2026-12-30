@@ -7,7 +7,12 @@ import * as path from 'node:path';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
-import { MAX_FILE_SIZE_BYTES } from '../src/common/constants';
+import {
+  MAX_ACTIVE_FILES_PER_ROOM,
+  MAX_FILE_SIZE_BYTES,
+  MAX_ROOM_STORAGE_BYTES,
+} from '../src/common/constants';
+import { FileEntity } from '../src/database/entities/file.entity';
 import { FolderEntity } from '../src/database/entities/folder.entity';
 import { signInDevUser } from './e2e-auth.helper';
 
@@ -34,11 +39,11 @@ async function clearDirectory(dir: string): Promise<void> {
   );
 }
 
-describe('Folders creation (e2e)', () => {
+describe('Permanent workspace creation & FinOps quotas (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
-  let userToken: string;
+  let aliceToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
 
@@ -62,7 +67,6 @@ describe('Folders creation (e2e)', () => {
     process.env.PUBLIC_API_URL = 'http://localhost:3000';
     process.env.ENABLE_LOCAL_CRON = 'false';
 
-    // ConfigModule.forRoot runs validateEnv once at module import time
     const mod = await import('../src/app.module');
     AppModuleClass = mod.AppModule;
   }, 15_000);
@@ -85,7 +89,7 @@ describe('Folders creation (e2e)', () => {
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
     await dataSource.query('DELETE FROM "users"');
-    userToken = await signInDevUser(app);
+    aliceToken = await signInDevUser(app, 'alice@sharemai.local', 'Alice');
   }, 15_000);
 
   afterEach(async () => {
@@ -98,157 +102,196 @@ describe('Folders creation (e2e)', () => {
     }
   });
 
-  it('creates a one-shot folder with bcrypt hash and persists files on disk', async () => {
+  it('creates an empty private permanent room without password or files', async () => {
     const res = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', '  demo-folder_01  ')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', '  empty-room_01  ')
+      .field('description', 'Team workspace for sprint docs')
+      .field('isSearchable', 'false');
+
+    expect(res.status).toBe(201);
+    expect(res.body).toMatchObject({
+      name: 'empty-room_01',
+      description: 'Team workspace for sprint docs',
+      isSearchable: false,
+      role: 'OWNER',
+      fileCount: 0,
+      usedStorageBytes: 0,
+      maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
+    });
+
+    const folder = await dataSource.getRepository(FolderEntity).findOneByOrFail({
+      name: 'empty-room_01',
+    });
+    expect(folder.passwordHash).toBeNull();
+    expect(await listFilesRecursively(storageDir)).toHaveLength(0);
+  });
+
+  it('creates a searchable room with hashed guest password, initial files, and initial members', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'demo-folder_01')
+      .field('description', 'Shared docs')
+      .field('isSearchable', 'true')
       .field('password', 'pass1234')
-      .field('ttlMinutes', '5')
+      .field(
+        'members',
+        JSON.stringify([{ email: 'bob@sharemai.local', role: 'EDITOR' }]),
+      )
       .attach('files', Buffer.from('hello world'), 'hello.txt')
       .attach('files', Buffer.from('second file'), 'second.txt');
 
     expect(res.status).toBe(201);
-    expect(res.body.folderName).toBe('demo-folder_01');
-    expect(res.body.ttlMinutes).toBe(5);
+    expect(res.body.name).toBe('demo-folder_01');
     expect(res.body.fileCount).toBe(2);
-    expect(new Date(res.body.expiresAt).getTime()).toBeGreaterThan(Date.now());
+    expect(res.body.memberCount).toBe(1);
+    expect(res.body.usedStorageBytes).toBe(22);
 
     const folder = await dataSource.getRepository(FolderEntity).findOne({
       where: { name: 'demo-folder_01' },
-      relations: { files: true },
+      relations: { files: true, members: true },
     });
     expect(folder).not.toBeNull();
     expect(folder!.files).toHaveLength(2);
+    expect(folder!.members).toHaveLength(1);
     expect(folder!.passwordHash).not.toBe('pass1234');
-    expect(await bcrypt.compare('pass1234', folder!.passwordHash)).toBe(true);
+    expect(await bcrypt.compare('pass1234', folder!.passwordHash!)).toBe(true);
 
     const diskFiles = await listFilesRecursively(storageDir);
     expect(diskFiles).toHaveLength(2);
   });
 
-  it('rejects files larger than 5 MB with 413', async () => {
-    const oversize = Buffer.alloc(MAX_FILE_SIZE_BYTES + 1, 1);
-
-    const res = await request(app.getHttpServer())
+  it('returns 409 Conflict for duplicate room names', async () => {
+    const first = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'too_big_file')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '5')
-      .attach('files', oversize, 'big.bin');
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'dup_room')
+      .field('isSearchable', 'false');
+    expect(first.status).toBe(201);
 
-    expect(res.status).toBe(413);
-    expect(await listFilesRecursively(storageDir)).toHaveLength(0);
+    const duplicate = await request(app.getHttpServer())
+      .post('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'dup_room')
+      .field('isSearchable', 'false');
+    expect(duplicate.status).toBe(409);
   });
 
-  it('rejects more than 5 files, 0 files, and 0-byte files', async () => {
+  it('rejects files larger than 10 MB with 413, more than 5 files and 0-byte files with 400', async () => {
+    const oversize = Buffer.alloc(MAX_FILE_SIZE_BYTES + 1, 1);
+    const bigRes = await request(app.getHttpServer())
+      .post('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'too_big_file')
+      .field('isSearchable', 'false')
+      .attach('files', oversize, 'big.bin');
+    expect(bigRes.status).toBe(413);
+    expect(await listFilesRecursively(storageDir)).toHaveLength(0);
+
     const sixFiles = request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', 'six_files_test')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '5');
+      .field('isSearchable', 'false');
     for (let i = 1; i <= 6; i++) {
       sixFiles.attach('files', Buffer.from(`f${i}`), `f${i}.txt`);
     }
-    const sixRes = await sixFiles;
-    expect(sixRes.status).toBe(400);
-
-    const zeroFilesRes = await request(app.getHttpServer())
-      .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'zero_files_test')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '5');
-    expect(zeroFilesRes.status).toBe(400);
+    expect((await sixFiles).status).toBe(400);
 
     const emptyFileRes = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', 'empty_file_test')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '5')
+      .field('isSearchable', 'false')
       .attach('files', Buffer.alloc(0), 'empty.txt');
     expect(emptyFileRes.status).toBe(400);
   });
 
-  it('rejects invalid TTL values outside 1, 2, 5, 10', async () => {
-    for (const badTtl of ['3', '0', '15', 'abc']) {
-      const res = await request(app.getHttpServer())
-        .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-        .field('name', 'valid_name')
-        .field('password', 'pass1234')
-        .field('ttlMinutes', badTtl)
-        .attach('files', Buffer.from('x'), 'a.txt');
-      expect(res.status).toBe(400);
-    }
+  it('enforces 50-file cap and 100 MB storage cap with 413 and remaining quota details', async () => {
+    const created = await request(app.getHttpServer())
+      .post('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'quota_room')
+      .field('isSearchable', 'false');
+    expect(created.status).toBe(201);
+
+    const folder = await dataSource.getRepository(FolderEntity).findOneByOrFail({
+      name: 'quota_room',
+    });
+
+    // Seed 10 synthetic file rows totaling 99.9 MB (leaving 100 KB)
+    const fileRepo = dataSource.getRepository(FileEntity);
+    const seedBytes = MAX_ROOM_STORAGE_BYTES - 1024;
+    const perRow = Math.floor(seedBytes / 10);
+    const remainder = seedBytes - perRow * 10;
+    const seededFiles = Array.from({ length: 10 }, (_, idx) =>
+      fileRepo.create({
+        folderId: folder.id,
+        uploadedByUserId: folder.ownerId,
+        originalName: `seed-${idx}.bin`,
+        description: '',
+        storageKey: `rooms/${folder.id}/seed-${idx}.bin`,
+        mimeType: 'application/octet-stream',
+        sizeBytes: idx === 0 ? perRow + remainder : perRow,
+      }),
+    );
+    await fileRepo.save(seededFiles);
+
+    // Uploading 2048 bytes pushes past 100 MB -> 413 with remainingStorageBytes: 1024
+    const capRes = await request(app.getHttpServer())
+      .post('/api/folders/quota_room/files')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .attach('files', Buffer.alloc(2048, 65), 'overflow.bin');
+
+    expect(capRes.status).toBe(413);
+    expect(capRes.body.remainingStorageBytes).toBe(1024);
+    expect(capRes.body.maxStorageBytes).toBe(MAX_ROOM_STORAGE_BYTES);
+    expect(await listFilesRecursively(storageDir)).toHaveLength(0);
+
+    // Replace with 50 tiny files -> next upload exceeds 50-file cap -> 413
+    await fileRepo.delete({ folderId: folder.id });
+    const fiftyFiles = Array.from({ length: MAX_ACTIVE_FILES_PER_ROOM }, (_, i) =>
+      fileRepo.create({
+        folderId: folder.id,
+        uploadedByUserId: folder.ownerId,
+        originalName: `tiny-${i}.txt`,
+        description: '',
+        storageKey: `rooms/${folder.id}/tiny-${i}.txt`,
+        mimeType: 'text/plain',
+        sizeBytes: 10,
+      }),
+    );
+    await fileRepo.save(fiftyFiles);
+
+    const fileCountCapRes = await request(app.getHttpServer())
+      .post('/api/folders/quota_room/files')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .attach('files', Buffer.from('51st'), 'fifty-first.txt');
+
+    expect(fileCountCapRes.status).toBe(413);
+    expect(fileCountCapRes.body.remainingFileSlots).toBe(0);
+    expect(await listFilesRecursively(storageDir)).toHaveLength(0);
   });
 
-  it('rejects invalid folder names and short passwords', async () => {
+  it('rejects invalid room names and short/missing guest passwords on searchable rooms', async () => {
     for (const badName of ['ab', 'bad name!', 'no/slash']) {
       const res = await request(app.getHttpServer())
         .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+        .set('Authorization', `Bearer ${aliceToken}`)
         .field('name', badName)
-        .field('password', 'pass1234')
-        .field('ttlMinutes', '1')
-        .attach('files', Buffer.from('x'), 'a.txt');
+        .field('isSearchable', 'false');
       expect(res.status).toBe(400);
     }
 
     const shortPassRes = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'valid_name')
-      .field('password', '123')
-      .field('ttlMinutes', '1')
-      .attach('files', Buffer.from('x'), 'a.txt');
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'searchable_short')
+      .field('isSearchable', 'true')
+      .field('password', '123');
     expect(shortPassRes.status).toBe(400);
-  });
-
-  it('returns 409 for active duplicate name and allows reusing expired name after purge', async () => {
-    const first = await request(app.getHttpServer())
-      .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'dup_name')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '1')
-      .attach('files', Buffer.from('old content'), 'old.txt');
-    expect(first.status).toBe(201);
-
-    const oldDiskFiles = await listFilesRecursively(storageDir);
-    expect(oldDiskFiles).toHaveLength(1);
-
-    const activeDup = await request(app.getHttpServer())
-      .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'dup_name')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '1')
-      .attach('files', Buffer.from('new content'), 'new.txt');
-    expect(activeDup.status).toBe(409);
-
-    // Expire existing folder in DB
-    await dataSource.query(
-      `UPDATE "folders" SET "expires_at" = NOW() - interval '1 minute' WHERE "name" = $1`,
-      ['dup_name'],
-    );
-
-    const reuse = await request(app.getHttpServer())
-      .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'dup_name')
-      .field('password', 'newpass')
-      .field('ttlMinutes', '2')
-      .attach('files', Buffer.from('fresh content'), 'fresh.txt');
-    expect(reuse.status).toBe(201);
-
-    const newDiskFiles = await listFilesRecursively(storageDir);
-    expect(newDiskFiles).toHaveLength(1);
-    expect(newDiskFiles[0]).not.toBe(oldDiskFiles[0]);
-    expect(newDiskFiles[0]).toContain('fresh.txt');
   });
 
   it('rolls back uploaded storage files if the DB transaction fails', async () => {
@@ -258,10 +301,9 @@ describe('Folders creation (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', 'tx_rollback')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '5')
+      .field('isSearchable', 'false')
       .attach('files', Buffer.from('should vanish'), 'vanish.txt');
 
     expect(res.status).toBe(500);
@@ -269,26 +311,22 @@ describe('Folders creation (e2e)', () => {
     spy.mockRestore();
   });
 
-  it('rate-limits POST /api/folders to 5 requests per minute per IP', async () => {
+  it('rate-limits POST /api/folders to 10 requests per minute per IP', async () => {
     const server = app.getHttpServer();
-    for (let i = 1; i <= 5; i++) {
+    for (let i = 1; i <= 10; i++) {
       const res = await request(server)
         .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
+        .set('Authorization', `Bearer ${aliceToken}`)
         .field('name', `rate_folder_${i}`)
-        .field('password', 'pass1234')
-        .field('ttlMinutes', '1')
-        .attach('files', Buffer.from('ok'), 'ok.txt');
+        .field('isSearchable', 'false');
       expect(res.status).toBe(201);
     }
 
     const blocked = await request(server)
       .post('/api/folders')
-      .set('Authorization', `Bearer ${userToken}`)
-      .field('name', 'rate_folder_6')
-      .field('password', 'pass1234')
-      .field('ttlMinutes', '1')
-      .attach('files', Buffer.from('ok'), 'ok.txt');
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .field('name', 'rate_folder_11')
+      .field('isSearchable', 'false');
     expect(blocked.status).toBe(429);
   });
 });

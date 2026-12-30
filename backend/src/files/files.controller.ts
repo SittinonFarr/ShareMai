@@ -1,41 +1,102 @@
 import {
+  Body,
   Controller,
   Get,
+  HttpCode,
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
+  Post,
   Query,
   Req,
   Res,
   StreamableFile,
+  UploadedFiles,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
+import { memoryStorage } from 'multer';
 import { createReadStream } from 'node:fs';
 import {
-  FolderJwtGuard,
-  RequestWithFolderAuth,
-} from '../common/guards/folder-jwt.guard';
-import { DownloadUrlResult, FilesService } from './files.service';
+  MAX_FILES_PER_UPLOAD,
+  MAX_FILE_SIZE_BYTES,
+} from '../common/constants';
+import {
+  RequestWithRoomAccess,
+  RequireRoomRoles,
+  RoomAccessGuard,
+} from '../common/guards/room-access.guard';
+import { UserJwtGuard } from '../common/guards/user-jwt.guard';
+import { RoomFileItem } from '../folders/folders.service';
+import { UpdateFileDto } from './dto/update-file.dto';
+import {
+  DownloadUrlResult,
+  FilesService,
+  UploadRoomFilesResult,
+} from './files.service';
 
 @Controller()
 export class FilesController {
   constructor(private readonly filesService: FilesService) {}
 
-  @Get('folders/:name/files/:fileId/download')
-  @UseGuards(FolderJwtGuard)
-  async getDownloadUrl(
-    @Param('name') name: string,
+  @Post('folders/:name/files')
+  @HttpCode(201)
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @RequireRoomRoles('OWNER', 'EDITOR')
+  @UseInterceptors(
+    FilesInterceptor('files', MAX_FILES_PER_UPLOAD, {
+      storage: memoryStorage(),
+      limits: {
+        fileSize: MAX_FILE_SIZE_BYTES,
+        files: MAX_FILES_PER_UPLOAD,
+      },
+    }),
+  )
+  async uploadRoomFiles(
+    @Req() req: RequestWithRoomAccess,
+    @UploadedFiles() files: Express.Multer.File[] | undefined,
+  ): Promise<UploadRoomFilesResult> {
+    return this.filesService.uploadRoomFiles(
+      req.roomAccess!.folder.id,
+      req.user!,
+      files,
+    );
+  }
+
+  @Patch('folders/:name/files/:fileId')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @RequireRoomRoles('OWNER', 'EDITOR')
+  async updateFileMetadata(
     @Param(
       'fileId',
       new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
     )
     fileId: string,
-    @Req() req: RequestWithFolderAuth,
+    @Body() dto: UpdateFileDto,
+    @Req() req: RequestWithRoomAccess,
+  ): Promise<RoomFileItem> {
+    return this.filesService.updateFileMetadata(
+      req.roomAccess!.folder.id,
+      fileId,
+      dto,
+    );
+  }
+
+  @Get('folders/:name/files/:fileId/download')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  async getDownloadUrl(
+    @Param(
+      'fileId',
+      new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
+    )
+    fileId: string,
+    @Req() req: RequestWithRoomAccess,
   ): Promise<DownloadUrlResult> {
     return this.filesService.createDownloadUrl(
-      req.folderAuth!.folderId,
-      name,
+      req.roomAccess!.folder.id,
       fileId,
     );
   }

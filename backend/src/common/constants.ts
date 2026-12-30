@@ -1,10 +1,19 @@
-export const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
-export const MAX_FILES_PER_FOLDER = 5;
-export const ALLOWED_TTL_MINUTES = [1, 2, 5, 10] as const;
-export type TtlMinutes = (typeof ALLOWED_TTL_MINUTES)[number];
+export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_FILES_PER_UPLOAD = 5;
+export const MAX_ACTIVE_FILES_PER_ROOM = 50;
+export const MAX_ROOM_STORAGE_BYTES = 100 * 1024 * 1024; // 100 MB
+export const MAX_MULTIPART_PAYLOAD_BYTES = 30 * 1024 * 1024; // 30 MB ceiling under Cloud Run 32 MB limit
 
 export const FOLDER_NAME_REGEX = /^[a-zA-Z0-9_-]{3,100}$/;
+export const MAX_DESCRIPTION_LENGTH = 500;
+export const MIN_GUEST_PASSWORD_LENGTH = 4;
 export const BCRYPT_COST = 10;
-export const MIN_FOLDER_JWT_TTL_SECONDS = 5;
+
+export const ROOM_GUEST_JWT_TTL_SECONDS = 3600;
+export const ROOM_GUEST_TOKEN_PURPOSE = 'room-guest';
 export const DOWNLOAD_URL_EXPIRES_IN_SECONDS = 60;
 export const LOCAL_DOWNLOAD_TOKEN_PURPOSE = 'local-download';
+
+export const MEMBER_ROLES = ['EDITOR', 'VIEWER'] as const;
+export type MemberRole = (typeof MEMBER_ROLES)[number];
+export type RoomRole = 'OWNER' | MemberRole;

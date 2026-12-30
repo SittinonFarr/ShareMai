@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { CountdownTimer } from '../components/CountdownTimer';
 import {
   ApiError,
   checkFolderExists,
@@ -11,11 +10,6 @@ import { saveFolderToken } from '../services/folderSession';
 interface SearchLocationState {
   notice?: string;
   folderName?: string;
-}
-
-interface MatchedFolder {
-  name: string;
-  expiresAt: string;
 }
 
 export function SearchPage() {
@@ -29,9 +23,7 @@ export function SearchPage() {
   const [notice, setNotice] = useState<string | null>(
     locationState?.notice ?? null,
   );
-  const [matchedFolder, setMatchedFolder] = useState<MatchedFolder | null>(
-    null,
-  );
+  const [matchedRoomName, setMatchedRoomName] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -46,22 +38,17 @@ export function SearchPage() {
     }
   }, [locationState?.notice, locationState?.folderName]);
 
-  const resetMatchedFolder = useCallback(() => {
-    setMatchedFolder(null);
+  const resetMatchedRoom = useCallback(() => {
+    setMatchedRoomName(null);
     setPassword('');
     setShowPassword(false);
   }, []);
-
-  const handleMatchedExpire = useCallback(() => {
-    resetMatchedFolder();
-    setError('This folder has expired.');
-  }, [resetMatchedFolder]);
 
   const handleSearch = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = folderName.trim();
     if (!trimmed) {
-      setError('Please enter an exact folder name.');
+      setError('Please enter an exact room name.');
       return;
     }
 
@@ -70,14 +57,23 @@ export function SearchPage() {
     setLoading(true);
     try {
       const res = await checkFolderExists(trimmed);
-      setMatchedFolder({ name: trimmed, expiresAt: res.expiresAt });
+      if (!res.requiresPassword) {
+        // Owner or invited member: enter directly without a password
+        navigate(`/folder/${encodeURIComponent(trimmed)}`);
+        return;
+      }
+      setMatchedRoomName(trimmed);
       setPassword('');
       setShowPassword(false);
     } catch (err) {
-      resetMatchedFolder();
-      setError(
-        err instanceof Error ? err.message : 'Failed to look up folder.',
-      );
+      resetMatchedRoom();
+      if (err instanceof ApiError && err.status === 404) {
+        setError('Room not found or is private.');
+      } else {
+        setError(
+          err instanceof Error ? err.message : 'Failed to look up room.',
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -85,27 +81,27 @@ export function SearchPage() {
 
   const handleUnlock = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!matchedFolder) {
+    if (!matchedRoomName) {
       return;
     }
     if (!password) {
-      setError('Please enter the folder password.');
+      setError('Please enter the Guest Password.');
       return;
     }
 
     setError(null);
     setLoading(true);
     try {
-      const res = await verifyFolderPassword(matchedFolder.name, password);
-      saveFolderToken(matchedFolder.name, res.accessToken);
-      navigate(`/folder/${encodeURIComponent(matchedFolder.name)}`);
+      const res = await verifyFolderPassword(matchedRoomName, password);
+      saveFolderToken(matchedRoomName, res.roomAccessToken);
+      navigate(`/folder/${encodeURIComponent(matchedRoomName)}`);
     } catch (err) {
       if (err instanceof ApiError) {
         if (err.status === 401) {
-          setError('Incorrect password. Please try again.');
+          setError('Incorrect guest password. Please try again.');
         } else if (err.status === 404) {
-          resetMatchedFolder();
-          setError('This folder has expired and can no longer be unlocked.');
+          resetMatchedRoom();
+          setError('This room is no longer searchable or does not exist.');
         } else if (err.status === 429) {
           setError(
             'Too many password attempts. Please wait a minute and try again.',
@@ -115,7 +111,7 @@ export function SearchPage() {
         }
       } else {
         setError(
-          err instanceof Error ? err.message : 'Failed to unlock folder.',
+          err instanceof Error ? err.message : 'Failed to unlock room.',
         );
       }
     } finally {
@@ -123,16 +119,17 @@ export function SearchPage() {
     }
   };
 
-  const handleChangeFolder = () => {
-    resetMatchedFolder();
+  const handleChangeRoom = () => {
+    resetMatchedRoom();
     setError(null);
   };
 
   return (
     <section className="card">
-      <h1>Open a folder</h1>
+      <h1>Find a room</h1>
       <p className="muted">
-        Enter the exact folder name and password before the timer ends.
+        Enter an exact room name. Invited rooms open directly; searchable rooms
+        unlock as <strong>VIEWER</strong> with the Guest Password.
       </p>
 
       {notice && (
@@ -141,10 +138,10 @@ export function SearchPage() {
         </div>
       )}
 
-      {!matchedFolder ? (
+      {!matchedRoomName ? (
         <form className="upload-form" onSubmit={handleSearch} noValidate>
           <div className="form-field">
-            <label htmlFor="search-folder-name">Folder name</label>
+            <label htmlFor="search-folder-name">Room name</label>
             <input
               id="search-folder-name"
               type="text"
@@ -164,28 +161,28 @@ export function SearchPage() {
 
           <div className="form-actions">
             <button type="submit" className="btn-primary" disabled={loading}>
-              {loading ? 'Searching...' : 'Find folder'}
+              {loading ? 'Searching...' : 'Find room'}
             </button>
+            <Link to="/" className="text-link">
+              Back to Dashboard
+            </Link>
           </div>
         </form>
       ) : (
         <form className="upload-form" onSubmit={handleUnlock} noValidate>
           <div className="summary-box">
             <div className="summary-row">
-              <span className="summary-label">Folder found</span>
-              <code className="summary-value">{matchedFolder.name}</code>
+              <span className="summary-label">Searchable room found</span>
+              <code className="summary-value">{matchedRoomName}</code>
             </div>
             <div className="summary-row">
-              <span className="summary-label">Expires in</span>
-              <CountdownTimer
-                expiresAt={matchedFolder.expiresAt}
-                onExpire={handleMatchedExpire}
-              />
+              <span className="summary-label">Guest access role</span>
+              <span className="role-badge role-viewer">VIEWER</span>
             </div>
           </div>
 
           <div className="form-field">
-            <label htmlFor="unlock-folder-password">Password</label>
+            <label htmlFor="unlock-folder-password">Guest Password</label>
             <div className="password-input-group">
               <input
                 id="unlock-folder-password"
@@ -217,24 +214,24 @@ export function SearchPage() {
 
           <div className="form-actions">
             <button type="submit" className="btn-primary" disabled={loading}>
-              {loading ? 'Unlocking...' : 'Unlock folder'}
+              {loading ? 'Unlocking...' : 'Unlock as Viewer'}
             </button>
             <button
               type="button"
               className="btn-secondary"
-              onClick={handleChangeFolder}
+              onClick={handleChangeRoom}
               disabled={loading}
             >
-              Change folder
+              Change room
             </button>
           </div>
         </form>
       )}
 
       <p className="card-footer-note">
-        Sending files instead?{' '}
-        <Link to="/upload" className="text-link">
-          Upload files
+        Want to start a new workspace?{' '}
+        <Link to="/create" className="text-link">
+          Create a room
         </Link>
       </p>
     </section>
