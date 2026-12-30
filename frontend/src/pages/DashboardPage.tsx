@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatBytes } from '../components/FileDropzone';
 import { StorageUsageBar } from '../components/StorageUsageBar';
@@ -68,6 +68,71 @@ function RoomCard({ room }: { room: DashboardRoomSummary }) {
   );
 }
 
+interface TrashItemRowProps {
+  name: string;
+  description?: string;
+  submeta: ReactNode;
+  purgeAfter: string;
+  nowMs: number;
+  busyKey: string | null;
+  restoreKey: string;
+  purgeKey: string;
+  onRestore: () => void;
+  onPurge: () => void;
+}
+
+function TrashItemRow({
+  name,
+  description,
+  submeta,
+  purgeAfter,
+  nowMs,
+  busyKey,
+  restoreKey,
+  purgeKey,
+  onRestore,
+  onPurge,
+}: TrashItemRowProps) {
+  const remaining = formatTrashTimeRemaining(purgeAfter, nowMs);
+  const isRestoring = busyKey === restoreKey;
+  const isPurging = busyKey === purgeKey;
+
+  return (
+    <li className="trash-item">
+      <div className="trash-item-info">
+        <div className="trash-item-title-row">
+          <strong className="trash-item-name">{name}</strong>
+          <span
+            className={`trash-countdown${remaining.expired ? ' is-expired' : ''}`}
+          >
+            {remaining.label}
+          </span>
+        </div>
+        {description && <span className="file-description">{description}</span>}
+        <span className="file-submeta">{submeta}</span>
+      </div>
+      <div className="trash-item-actions">
+        <button
+          type="button"
+          className="btn-secondary btn-compact"
+          disabled={busyKey !== null || remaining.expired}
+          onClick={onRestore}
+        >
+          {isRestoring ? 'Restoring...' : 'Restore'}
+        </button>
+        <button
+          type="button"
+          className="btn-secondary btn-compact danger-outline"
+          disabled={busyKey !== null}
+          onClick={onPurge}
+        >
+          {isPurging ? 'Purging...' : 'Delete Permanently Now'}
+        </button>
+      </div>
+    </li>
+  );
+}
+
 export function DashboardPage() {
   const [data, setData] = useState<DashboardRoomsResponse | null>(null);
   const [activeTab, setActiveTab] = useState<DashboardTab>('active');
@@ -110,91 +175,63 @@ export function DashboardPage() {
     return () => window.clearInterval(timer);
   }, [activeTab, trashCount]);
 
-  const handleRestoreRoom = async (room: TrashedRoomSummary) => {
-    setBusyKey(`restore-room:${room.id}`);
-    setError(null);
-    setNotice(null);
-    try {
-      await restoreRoom(room.name);
-      setNotice(`Restored room "${room.name}" to My Rooms.`);
-      await loadRooms();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to restore room.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
-
-  const handlePurgeRoom = async (room: TrashedRoomSummary) => {
-    if (
-      !window.confirm(
-        `Permanently delete room "${room.name}" and all ${room.fileCount} file(s)? This cannot be undone.`,
-      )
-    ) {
+  const runTrashAction = async (
+    key: string,
+    action: () => Promise<unknown>,
+    successMessage: string,
+    fallbackError: string,
+    confirmMessage?: string,
+  ) => {
+    if (confirmMessage && !window.confirm(confirmMessage)) {
       return;
     }
-    setBusyKey(`purge-room:${room.id}`);
+    setBusyKey(key);
     setError(null);
     setNotice(null);
     try {
-      await deleteRoom(room.name, { permanent: true });
-      setNotice(`Permanently purged room "${room.name}".`);
+      await action();
+      setNotice(successMessage);
       await loadRooms();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to permanently delete room.',
-      );
+      setError(err instanceof Error ? err.message : fallbackError);
     } finally {
       setBusyKey(null);
     }
   };
 
-  const handleRestoreFile = async (file: TrashedFileSummary) => {
-    setBusyKey(`restore-file:${file.id}`);
-    setError(null);
-    setNotice(null);
-    try {
-      await restoreRoomFile(file.folderName, file.id);
-      setNotice(
-        `Restored "${file.originalName}" back to room "${file.folderName}".`,
-      );
-      await loadRooms();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to restore file.');
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const handleRestoreRoom = (room: TrashedRoomSummary) =>
+    runTrashAction(
+      `restore-room:${room.id}`,
+      () => restoreRoom(room.name),
+      `Restored room "${room.name}" to My Rooms.`,
+      'Failed to restore room.',
+    );
 
-  const handlePurgeFile = async (file: TrashedFileSummary) => {
-    if (
-      !window.confirm(
-        `Permanently delete "${file.originalName}" from "${file.folderName}"? Storage will be reclaimed immediately and this cannot be undone.`,
-      )
-    ) {
-      return;
-    }
-    setBusyKey(`purge-file:${file.id}`);
-    setError(null);
-    setNotice(null);
-    try {
-      await deleteRoomFile(file.folderName, file.id, { permanent: true });
-      setNotice(
-        `Permanently purged "${file.originalName}" and reclaimed ${formatBytes(file.sizeBytes)}.`,
-      );
-      await loadRooms();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to permanently delete file.',
-      );
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const handlePurgeRoom = (room: TrashedRoomSummary) =>
+    runTrashAction(
+      `purge-room:${room.id}`,
+      () => deleteRoom(room.name, { permanent: true }),
+      `Permanently purged room "${room.name}".`,
+      'Failed to permanently delete room.',
+      `Permanently delete room "${room.name}" and all ${room.fileCount} file(s)? This cannot be undone.`,
+    );
+
+  const handleRestoreFile = (file: TrashedFileSummary) =>
+    runTrashAction(
+      `restore-file:${file.id}`,
+      () => restoreRoomFile(file.folderName, file.id),
+      `Restored "${file.originalName}" back to room "${file.folderName}".`,
+      'Failed to restore file.',
+    );
+
+  const handlePurgeFile = (file: TrashedFileSummary) =>
+    runTrashAction(
+      `purge-file:${file.id}`,
+      () => deleteRoomFile(file.folderName, file.id, { permanent: true }),
+      `Permanently purged "${file.originalName}" and reclaimed ${formatBytes(file.sizeBytes)}.`,
+      'Failed to permanently delete file.',
+      `Permanently delete "${file.originalName}" from "${file.folderName}"? Storage will be reclaimed immediately and this cannot be undone.`,
+    );
 
   const trashedRooms = data?.trashed?.rooms ?? [];
   const trashedFiles = data?.trashed?.files ?? [];
@@ -324,63 +361,21 @@ export function DashboardPage() {
               </div>
             ) : (
               <ul className="trash-list">
-                {trashedRooms.map((room) => {
-                  const remaining = formatTrashTimeRemaining(
-                    room.purgeAfter,
-                    nowMs,
-                  );
-                  const isRestoring = busyKey === `restore-room:${room.id}`;
-                  const isPurging = busyKey === `purge-room:${room.id}`;
-                  return (
-                    <li key={room.id} className="trash-item">
-                      <div className="trash-item-info">
-                        <div className="trash-item-title-row">
-                          <strong className="trash-item-name">
-                            {room.name}
-                          </strong>
-                          <span
-                            className={`trash-countdown${remaining.expired ? ' is-expired' : ''}`}
-                          >
-                            {remaining.label}
-                          </span>
-                        </div>
-                        {room.description && (
-                          <span className="file-description">
-                            {room.description}
-                          </span>
-                        )}
-                        <span className="file-submeta">
-                          {room.fileCount}{' '}
-                          {room.fileCount === 1 ? 'file' : 'files'} ·{' '}
-                          {formatBytes(room.usedStorageBytes)} · Trashed{' '}
-                          {formatTimestamp(room.deletedAt)}
-                        </span>
-                      </div>
-                      <div className="trash-item-actions">
-                        <button
-                          type="button"
-                          className="btn-secondary btn-compact"
-                          disabled={
-                            busyKey !== null || remaining.expired
-                          }
-                          onClick={() => void handleRestoreRoom(room)}
-                        >
-                          {isRestoring ? 'Restoring...' : 'Restore'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-compact danger-outline"
-                          disabled={busyKey !== null}
-                          onClick={() => void handlePurgeRoom(room)}
-                        >
-                          {isPurging
-                            ? 'Purging...'
-                            : 'Delete Permanently Now'}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
+                {trashedRooms.map((room) => (
+                  <TrashItemRow
+                    key={room.id}
+                    name={room.name}
+                    description={room.description}
+                    submeta={`${room.fileCount} ${room.fileCount === 1 ? 'file' : 'files'} · ${formatBytes(room.usedStorageBytes)} · Trashed ${formatTimestamp(room.deletedAt)}`}
+                    purgeAfter={room.purgeAfter}
+                    nowMs={nowMs}
+                    busyKey={busyKey}
+                    restoreKey={`restore-room:${room.id}`}
+                    purgeKey={`purge-room:${room.id}`}
+                    onRestore={() => void handleRestoreRoom(room)}
+                    onPurge={() => void handlePurgeRoom(room)}
+                  />
+                ))}
               </ul>
             )}
           </div>
@@ -395,57 +390,26 @@ export function DashboardPage() {
               </div>
             ) : (
               <ul className="trash-list">
-                {trashedFiles.map((file) => {
-                  const remaining = formatTrashTimeRemaining(
-                    file.purgeAfter,
-                    nowMs,
-                  );
-                  const isRestoring = busyKey === `restore-file:${file.id}`;
-                  const isPurging = busyKey === `purge-file:${file.id}`;
-                  return (
-                    <li key={file.id} className="trash-item">
-                      <div className="trash-item-info">
-                        <div className="trash-item-title-row">
-                          <strong className="trash-item-name">
-                            {file.originalName}
-                          </strong>
-                          <span
-                            className={`trash-countdown${remaining.expired ? ' is-expired' : ''}`}
-                          >
-                            {remaining.label}
-                          </span>
-                        </div>
-                        <span className="file-submeta">
-                          Room <code>{file.folderName}</code> ·{' '}
-                          {formatBytes(file.sizeBytes)} · Trashed{' '}
-                          {formatTimestamp(file.deletedAt)}
-                        </span>
-                      </div>
-                      <div className="trash-item-actions">
-                        <button
-                          type="button"
-                          className="btn-secondary btn-compact"
-                          disabled={
-                            busyKey !== null || remaining.expired
-                          }
-                          onClick={() => void handleRestoreFile(file)}
-                        >
-                          {isRestoring ? 'Restoring...' : 'Restore'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-compact danger-outline"
-                          disabled={busyKey !== null}
-                          onClick={() => void handlePurgeFile(file)}
-                        >
-                          {isPurging
-                            ? 'Purging...'
-                            : 'Delete Permanently Now'}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
+                {trashedFiles.map((file) => (
+                  <TrashItemRow
+                    key={file.id}
+                    name={file.originalName}
+                    submeta={
+                      <>
+                        Room <code>{file.folderName}</code> ·{' '}
+                        {formatBytes(file.sizeBytes)} · Trashed{' '}
+                        {formatTimestamp(file.deletedAt)}
+                      </>
+                    }
+                    purgeAfter={file.purgeAfter}
+                    nowMs={nowMs}
+                    busyKey={busyKey}
+                    restoreKey={`restore-file:${file.id}`}
+                    purgeKey={`purge-file:${file.id}`}
+                    onRestore={() => void handleRestoreFile(file)}
+                    onPurge={() => void handlePurgeFile(file)}
+                  />
+                ))}
               </ul>
             )}
           </div>

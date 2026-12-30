@@ -312,12 +312,12 @@ describe('RoomAccessGuard', () => {
     }
   });
 
-  it('returns 404 for trashed rooms unless @AllowTrashedRoom() is enabled', async () => {
+  it('returns 404 for trashed rooms to all users on normal routes and to non-owners even on @AllowTrashedRoom() routes', async () => {
     folderRepo.findOne.mockResolvedValue({
       id: 'f1',
       name: 'trashed_room',
       ownerId: 'u1',
-      isSearchable: false,
+      isSearchable: true,
       deletedAt: new Date(),
     });
 
@@ -329,13 +329,25 @@ describe('RoomAccessGuard', () => {
       NotFoundException,
     );
 
-    const restoreCtx = makeContext({
+    const outsiderRestoreCtx = makeContext({
+      user: { userId: 'u-outsider', email: 'outsider@sharemai.local' },
+      folderName: 'trashed_room',
+      requiredRoles: ['OWNER'],
+      allowTrashedRoom: true,
+    });
+    await expect(guard.canActivate(outsiderRestoreCtx.context)).rejects.toThrow(
+      NotFoundException,
+    );
+
+    const ownerRestoreCtx = makeContext({
       user: { userId: 'u1', email: 'alice@sharemai.local' },
       folderName: 'trashed_room',
       requiredRoles: ['OWNER'],
       allowTrashedRoom: true,
     });
-    await expect(guard.canActivate(restoreCtx.context)).resolves.toBe(true);
+    await expect(guard.canActivate(ownerRestoreCtx.context)).resolves.toBe(
+      true,
+    );
   });
 
   it('emits structured ACCESS_DENIED JSON logs on cross-room token failures', async () => {

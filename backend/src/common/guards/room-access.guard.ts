@@ -89,7 +89,10 @@ export class RoomAccessGuard implements CanActivate {
         context.getClass(),
       ]),
     );
-    if (folder.deletedAt && !allowTrashedRoom) {
+    if (
+      folder.deletedAt &&
+      (!allowTrashedRoom || folder.ownerId !== user.userId)
+    ) {
       throw new NotFoundException('Room not found');
     }
 

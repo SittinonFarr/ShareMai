@@ -99,23 +99,7 @@ export class CleanupService implements OnApplicationBootstrap {
         purgeAfter: LessThanOrEqual(now),
       },
     });
-
-    for (const file of expiredFiles) {
-      const keys = collectFileStorageKeys([file]);
-      try {
-        if (keys.length > 0) {
-          await this.storageProvider.deleteObjects(keys);
-        }
-        await this.fileRepository.delete({ id: file.id });
-        deletedFiles += 1;
-      } catch (error) {
-        this.logger.error(
-          `Failed to purge trashed file ${file.id}: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
-      }
-    }
+    deletedFiles += await this.purgeFileRecords(expiredFiles, 'trashed');
 
     // 3. QUARANTINED files that still have remaining storage or preview keys
     const quarantinedFiles = await this.fileRepository
@@ -123,25 +107,36 @@ export class CleanupService implements OnApplicationBootstrap {
       .where('file.scanStatus = :status', { status: 'QUARANTINED' })
       .andWhere("(file.storageKey <> '' OR file.previewKey IS NOT NULL)")
       .getMany();
+    deletedFiles += await this.purgeFileRecords(
+      quarantinedFiles,
+      'quarantined',
+    );
 
-    for (const file of quarantinedFiles) {
+    return { deletedFolders, deletedFiles };
+  }
+
+  private async purgeFileRecords(
+    files: ReadonlyArray<FileEntity>,
+    category: 'trashed' | 'quarantined',
+  ): Promise<number> {
+    let purged = 0;
+    for (const file of files) {
       const keys = collectFileStorageKeys([file]);
       try {
         if (keys.length > 0) {
           await this.storageProvider.deleteObjects(keys);
         }
         await this.fileRepository.delete({ id: file.id });
-        deletedFiles += 1;
+        purged += 1;
       } catch (error) {
         this.logger.error(
-          `Failed to purge quarantined file ${file.id}: ${
+          `Failed to purge ${category} file ${file.id}: ${
             error instanceof Error ? error.message : String(error)
           }`,
         );
       }
     }
-
-    return { deletedFolders, deletedFiles };
+    return purged;
   }
 
   @Cron(CronExpression.EVERY_MINUTE, { name: LOCAL_CLEANUP_CRON_NAME })

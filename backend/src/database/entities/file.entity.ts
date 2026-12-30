@@ -52,7 +52,7 @@ export class FileEntity {
   @Column({ name: 'size_bytes', type: 'integer' })
   sizeBytes: number;
 
-  @Column({ name: 'scan_status', type: 'varchar', length: 16, default: 'VERIFIED' })
+  @Column({ name: 'scan_status', type: 'varchar', length: 16, default: 'SCANNING' })
   scanStatus: FileScanStatus;
 
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })

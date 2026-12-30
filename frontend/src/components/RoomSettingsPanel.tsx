@@ -22,9 +22,7 @@ export function RoomSettingsPanel({
   const [isSearchable, setIsSearchable] = useState(initialSearchable);
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
-  const [deletingMode, setDeletingMode] = useState<'trash' | 'permanent' | null>(
-    null,
-  );
+  const [trashing, setTrashing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -75,27 +73,25 @@ export function RoomSettingsPanel({
     }
   };
 
-  const handleDeleteRoom = async (permanent: boolean) => {
+  const handleMoveToTrash = async () => {
     const confirmed = window.confirm(
-      permanent
-        ? `Permanently delete room "${roomName}" and all of its files right now? This cannot be undone.`
-        : `Move room "${roomName}" to Trash? It will be hidden immediately and can be restored from Dashboard → Trash before permanent purge.`,
+      `Move room "${roomName}" to Trash? It will be hidden immediately and can be restored or permanently purged from Dashboard → Trash.`,
     );
     if (!confirmed) {
       return;
     }
 
-    setDeletingMode(permanent ? 'permanent' : 'trash');
+    setTrashing(true);
     setError(null);
     setNotice(null);
     try {
-      await deleteRoom(roomName, { permanent });
+      await deleteRoom(roomName, { permanent: false });
       onDeleted();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to delete room.',
+        err instanceof Error ? err.message : 'Failed to move room to Trash.',
       );
-      setDeletingMode(null);
+      setTrashing(false);
     }
   };
 
@@ -198,7 +194,7 @@ export function RoomSettingsPanel({
           <button
             type="submit"
             className="btn-primary btn-compact"
-            disabled={saving || deletingMode !== null}
+            disabled={saving || trashing}
           >
             {saving ? 'Saving...' : 'Save settings'}
           </button>
@@ -207,32 +203,21 @@ export function RoomSettingsPanel({
 
       <div className="danger-zone-box">
         <div>
-          <strong className="danger-zone-title">Trash &amp; Deletion</strong>
+          <strong className="danger-zone-title">Move Room to Trash</strong>
           <p className="danger-zone-text">
-            Move this room to Trash for recoverable deletion, or permanently
-            purge all stored files and free the room name immediately.
+            Hide this room from all members and search. You can restore it or
+            permanently purge it from Dashboard → Trash before the retention
+            window expires.
           </p>
         </div>
         <div className="danger-zone-actions">
           <button
             type="button"
             className="btn-secondary btn-compact danger-outline"
-            disabled={saving || deletingMode !== null}
-            onClick={() => void handleDeleteRoom(false)}
+            disabled={saving || trashing}
+            onClick={() => void handleMoveToTrash()}
           >
-            {deletingMode === 'trash'
-              ? 'Moving to Trash...'
-              : 'Move Room to Trash'}
-          </button>
-          <button
-            type="button"
-            className="btn-secondary btn-compact danger-solid"
-            disabled={saving || deletingMode !== null}
-            onClick={() => void handleDeleteRoom(true)}
-          >
-            {deletingMode === 'permanent'
-              ? 'Deleting...'
-              : 'Delete Permanently Now'}
+            {trashing ? 'Moving to Trash...' : 'Move Room to Trash'}
           </button>
         </div>
       </div>

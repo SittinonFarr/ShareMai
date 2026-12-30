@@ -241,7 +241,7 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
       .expect(201);
     const folderId = createRes.body.id as string;
 
-    // EDITOR cannot delete room (403)
+    // EDITOR and VIEWER cannot delete active room (403)
     await request(app.getHttpServer())
       .delete('/api/folders/reusable_room')
       .set('Authorization', `Bearer ${bobToken}`)
@@ -253,7 +253,7 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
       .set('Authorization', `Bearer ${aliceToken}`)
       .expect(200);
 
-    // Hidden from Search (404), Room GET (404), and active Dashboard lists
+    // Hidden from Search (404), Room GET (404), active Dashboard lists, and non-owner restore (404)
     await request(app.getHttpServer())
       .get('/api/folders/reusable_room/exists')
       .set('Authorization', `Bearer ${charlieToken}`)
@@ -262,6 +262,26 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
       .get('/api/folders/reusable_room')
       .set('Authorization', `Bearer ${aliceToken}`)
       .expect(404);
+    await request(app.getHttpServer())
+      .post('/api/folders/reusable_room/restore')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .expect(404);
+
+    const ownerDashAfterTrash = await request(app.getHttpServer())
+      .get('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .expect(200);
+    expect(ownerDashAfterTrash.body.owned).toHaveLength(0);
+    expect(ownerDashAfterTrash.body.trashed.rooms).toHaveLength(1);
+    expect(ownerDashAfterTrash.body.trashed.rooms[0].name).toBe(
+      'reusable_room',
+    );
+
+    const bobDashAfterTrash = await request(app.getHttpServer())
+      .get('/api/folders')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .expect(200);
+    expect(bobDashAfterTrash.body.sharedWithMe).toHaveLength(0);
 
     // Name still reserved (409 Conflict) while in Trash
     await request(app.getHttpServer())
@@ -335,10 +355,36 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
     expect(await fileExists(trashedFilePath)).toBe(false);
     expect(await fileExists(quarantinedPath)).toBe(false);
 
-    // Room name is now available for reuse (201 Created)
+    // Room name is now available for reuse (201 Created), and quota in active_room_for_q was reclaimed
+    const activeAfterSweep = await request(app.getHttpServer())
+      .get('/api/folders/active_room_for_q')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .expect(200);
+    expect(activeAfterSweep.body.usedStorageBytes).toBe(0);
+
     await request(app.getHttpServer())
       .post('/api/folders')
       .set('Authorization', `Bearer ${charlieToken}`)
+      .field('name', 'reusable_room')
+      .field('isSearchable', 'false')
+      .attach('files', Buffer.from('fresh'), 'fresh.txt')
+      .expect(201);
+
+    // Immediate permanent room delete (?permanent=true) removes DB + storage and frees name right away
+    const permRoomDel = await request(app.getHttpServer())
+      .delete('/api/folders/reusable_room?permanent=true')
+      .set('Authorization', `Bearer ${charlieToken}`)
+      .expect(200);
+    expect(permRoomDel.body).toMatchObject({
+      deleted: true,
+      permanent: true,
+      name: 'reusable_room',
+      deletedFiles: 1,
+    });
+
+    await request(app.getHttpServer())
+      .post('/api/folders')
+      .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', 'reusable_room')
       .field('isSearchable', 'false')
       .expect(201);

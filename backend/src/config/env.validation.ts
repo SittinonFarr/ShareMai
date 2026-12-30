@@ -1,3 +1,5 @@
+import { DEFAULT_TRASH_RETENTION_MINUTES } from '../common/constants';
+
 export type StorageDriver = 'local' | 'gcs';
 
 export interface DatabaseEnvConfig {
@@ -163,7 +165,7 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
   const trashRetentionMinutes = parsePositiveInt(
     raw,
     'TRASH_RETENTION_MINUTES',
-    5,
+    DEFAULT_TRASH_RETENTION_MINUTES,
     43_200,
   );
 

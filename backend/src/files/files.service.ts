@@ -335,6 +335,29 @@ export class FilesService {
 
       await this.fileRepository.delete({ id: file.id, folderId });
 
+      try {
+        await this.activitiesService.recordActivity(room, {
+          action: 'FILE_DELETED',
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          fileId: null,
+          ipAddress,
+          metadata: {
+            fileName: file.originalName,
+            sizeBytes: file.sizeBytes,
+            permanent: true,
+          },
+        });
+      } catch (sideEffectError) {
+        this.logger.error(
+          `Post-permanent-delete activity write failed for file ${file.id}: ${
+            sideEffectError instanceof Error
+              ? sideEffectError.message
+              : String(sideEffectError)
+          }`,
+        );
+      }
+
       return {
         deleted: true,
         permanent: true,

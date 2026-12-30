@@ -20,7 +20,7 @@ export class AddSoftDeleteTrashColumns1700000004000
     await queryRunner.query(`
       ALTER TABLE "files"
         ADD COLUMN IF NOT EXISTS "preview_key" TEXT NULL,
-        ADD COLUMN IF NOT EXISTS "scan_status" VARCHAR(16) NOT NULL DEFAULT 'VERIFIED',
+        ADD COLUMN IF NOT EXISTS "scan_status" VARCHAR(16) NOT NULL DEFAULT 'SCANNING',
         ADD COLUMN IF NOT EXISTS "deleted_at" TIMESTAMPTZ NULL,
         ADD COLUMN IF NOT EXISTS "purge_after" TIMESTAMPTZ NULL
     `);
