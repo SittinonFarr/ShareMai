@@ -131,6 +131,7 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
       access: 'member',
       requiresPassword: false,
       role: 'VIEWER',
+      trackActivity: false,
     });
 
     const roomRes = await request(app.getHttpServer())
@@ -185,6 +186,7 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
       exists: true,
       access: 'guest',
       requiresPassword: true,
+      trackActivity: false,
     });
 
     // Wrong password -> 401

@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { GLOBAL_THROTTLE_CONFIG } from './app.setup';
+import { ActivitiesModule } from './activities/activities.module';
 import { AuthModule } from './auth/auth.module';
 import { CleanupModule } from './cleanup/cleanup.module';
 import { EnvConfig, validateEnv } from './config/env.validation';
@@ -12,6 +13,7 @@ import { buildTypeOrmOptions } from './database/database.config';
 import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
 import { HealthController } from './health/health.controller';
+import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
   imports: [
@@ -34,6 +36,8 @@ import { HealthController } from './health/health.controller';
         }),
     }),
     AuthModule,
+    NotificationsModule,
+    ActivitiesModule,
     FoldersModule,
     FilesModule,
     CleanupModule,

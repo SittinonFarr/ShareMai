@@ -7,6 +7,7 @@ import {
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { DataSource, Repository } from 'typeorm';
+import { ActivitiesService } from '../activities/activities.service';
 import {
   MAX_ROOM_STORAGE_BYTES,
   ROOM_GUEST_TOKEN_PURPOSE,
@@ -17,6 +18,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import { StorageProvider } from '../storage/storage.interface';
 import { UsersService } from '../users/users.service';
 import { FoldersService } from './folders.service';
@@ -62,6 +64,14 @@ describe('FoldersService', () => {
   let fileRepo: { find: jest.Mock };
   let userRepo: { find: jest.Mock };
   let usersService: { findByEmail: jest.Mock };
+  let activitiesService: {
+    recordActivity: jest.Mock;
+    listFolderActivities: jest.Mock;
+  };
+  let notificationsService: {
+    createNotification: jest.Mock;
+    createManyNotifications: jest.Mock;
+  };
   let dataSource: {
     transaction: jest.Mock;
     query: jest.Mock;
@@ -101,6 +111,16 @@ describe('FoldersService', () => {
     usersService = {
       findByEmail: jest.fn().mockResolvedValue(null),
     };
+    activitiesService = {
+      recordActivity: jest.fn().mockResolvedValue(null),
+      listFolderActivities: jest
+        .fn()
+        .mockResolvedValue({ trackActivity: false, activities: [] }),
+    };
+    notificationsService = {
+      createNotification: jest.fn().mockResolvedValue({}),
+      createManyNotifications: jest.fn().mockResolvedValue(undefined),
+    };
     dataSource = {
       query: jest.fn().mockResolvedValue([]),
       transaction: jest.fn(
@@ -127,6 +147,8 @@ describe('FoldersService', () => {
       usersService as unknown as UsersService,
       storageProvider,
       jwtService,
+      activitiesService as unknown as ActivitiesService,
+      notificationsService as unknown as NotificationsService,
     );
   });
 
@@ -222,6 +244,20 @@ describe('FoldersService', () => {
         userId: null,
         role: 'VIEWER',
       });
+      expect(notificationsService.createManyNotifications).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            recipientEmail: 'bob@sharemai.local',
+            folderName: 'team_workspace',
+            type: 'ROOM_INVITE',
+          }),
+          expect.objectContaining({
+            recipientEmail: 'newcomer@sharemai.local',
+            folderName: 'team_workspace',
+            type: 'ROOM_INVITE',
+          }),
+        ]),
+      );
     });
 
     it('throws ConflictException when room name already exists', async () => {
@@ -281,6 +317,7 @@ describe('FoldersService', () => {
         name: 'private_room',
         ownerId: 'user-owner',
         isSearchable: false,
+        trackActivity: false,
       });
 
       await expect(
@@ -297,6 +334,7 @@ describe('FoldersService', () => {
         access: 'member',
         requiresPassword: false,
         role: 'OWNER',
+        trackActivity: false,
       });
 
       memberRepo.findOne.mockResolvedValueOnce({ id: 'm1', role: 'EDITOR' });
@@ -310,6 +348,7 @@ describe('FoldersService', () => {
         access: 'member',
         requiresPassword: false,
         role: 'EDITOR',
+        trackActivity: false,
       });
     });
 
@@ -319,7 +358,9 @@ describe('FoldersService', () => {
         id: 'f1',
         name: 'searchable_room',
         ownerId: 'user-owner',
+        owner: { email: 'alice@sharemai.local' },
         isSearchable: true,
+        trackActivity: true,
         passwordHash,
       });
 
@@ -331,16 +372,35 @@ describe('FoldersService', () => {
         exists: true,
         access: 'guest',
         requiresPassword: true,
+        trackActivity: true,
       });
 
       await expect(
-        service.verifyFolderPassword(guest, 'searchable_room', 'wrong'),
+        service.verifyFolderPassword(guest, 'searchable_room', 'wrong', '10.0.0.9'),
       ).rejects.toThrow(UnauthorizedException);
+
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'ACCESS_DENIED',
+          actorEmail: 'guest@sharemai.local',
+          ipAddress: '10.0.0.9',
+        }),
+      );
 
       const verified = await service.verifyFolderPassword(
         guest,
         'searchable_room',
         'guestpass',
+        '10.0.0.9',
+      );
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'GUEST_UNLOCKED',
+          actorEmail: 'guest@sharemai.local',
+          ipAddress: '10.0.0.9',
+        }),
       );
       expect(verified.role).toBe('VIEWER');
       const payload = jwtService.verify<{
@@ -379,6 +439,7 @@ describe('FoldersService', () => {
           } as UserEntity,
           isSearchable: false,
           passwordHash: null,
+          trackActivity: false,
           createdAt: new Date(),
           updatedAt: new Date(),
           files: [],
@@ -415,44 +476,79 @@ describe('FoldersService', () => {
     });
 
     it('supports pre-signup invite, blocks owner self-invite, and blocks owner leaving own room', async () => {
-      const access = makeOwnerAccess();
+      const access = makeOwnerAccess({ trackActivity: true });
 
       await expect(
-        service.inviteMember(access, ownerUser.userId, {
+        service.inviteMember(access, ownerUser, {
           email: 'ALICE@sharemai.local',
           role: 'EDITOR',
         }),
       ).rejects.toThrow(BadRequestException);
 
-      const invited = await service.inviteMember(access, ownerUser.userId, {
-        email: 'NewUser@ShareMai.local',
-        role: 'EDITOR',
-      });
+      const invited = await service.inviteMember(
+        access,
+        ownerUser,
+        {
+          email: 'NewUser@ShareMai.local',
+          role: 'EDITOR',
+        },
+        '203.0.113.1',
+      );
       expect(invited.email).toBe('newuser@sharemai.local');
       expect(invited.userId).toBeNull();
       expect(invited.role).toBe('EDITOR');
+      expect(notificationsService.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientEmail: 'newuser@sharemai.local',
+          folderId: 'f1',
+          folderName: 'demo_room',
+          type: 'ROOM_INVITE',
+        }),
+      );
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'MEMBER_INVITED',
+          ipAddress: '203.0.113.1',
+          metadata: { targetEmail: 'newuser@sharemai.local', role: 'EDITOR' },
+        }),
+      );
 
-      await expect(service.leaveRoom(access)).rejects.toThrow(
+      await expect(service.leaveRoom(access, ownerUser)).rejects.toThrow(
         BadRequestException,
       );
 
+      const memberUser: AuthenticatedUser = {
+        userId: 'user-member',
+        email: 'member@sharemai.local',
+      };
       const memberAccess: RoomAccessContext = {
         ...access,
         role: 'VIEWER',
         accessType: 'member',
         memberId: 'member-1',
       };
-      await expect(service.leaveRoom(memberAccess)).resolves.toEqual({
+      await expect(
+        service.leaveRoom(memberAccess, memberUser, '203.0.113.2'),
+      ).resolves.toEqual({
         left: true,
       });
       expect(memberRepo.delete).toHaveBeenCalledWith({
         id: 'member-1',
         folderId: 'f1',
       });
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'MEMBER_LEFT',
+          actorEmail: 'member@sharemai.local',
+          ipAddress: '203.0.113.2',
+        }),
+      );
     });
 
-    it('updates member role (EDITOR <-> VIEWER), removes members, and throws 404 when missing', async () => {
-      const access = makeOwnerAccess();
+    it('updates member role (EDITOR <-> VIEWER), notifies member, removes members, and throws 404 when missing', async () => {
+      const access = makeOwnerAccess({ trackActivity: true });
       const existingMember = {
         id: 'member-2',
         folderId: 'f1',
@@ -464,21 +560,57 @@ describe('FoldersService', () => {
       };
       memberRepo.findOne.mockResolvedValueOnce(existingMember);
 
-      const demoted = await service.updateMemberRole(access, 'member-2', {
-        role: 'VIEWER',
-      });
+      const demoted = await service.updateMemberRole(
+        access,
+        ownerUser,
+        'member-2',
+        { role: 'VIEWER' },
+        '203.0.113.3',
+      );
       expect(demoted.role).toBe('VIEWER');
+      expect(notificationsService.createNotification).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientEmail: 'bob@sharemai.local',
+          folderId: 'f1',
+          folderName: 'demo_room',
+          type: 'ROLE_CHANGED',
+        }),
+      );
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'MEMBER_ROLE_CHANGED',
+          metadata: {
+            targetEmail: 'bob@sharemai.local',
+            previousRole: 'EDITOR',
+            newRole: 'VIEWER',
+          },
+        }),
+      );
 
+      memberRepo.findOne.mockResolvedValueOnce(existingMember);
       memberRepo.delete.mockResolvedValueOnce({ affected: 1 });
-      await expect(service.removeMember(access, 'member-2')).resolves.toEqual({
+      await expect(
+        service.removeMember(access, ownerUser, 'member-2', '203.0.113.3'),
+      ).resolves.toEqual({
         removed: true,
         memberId: 'member-2',
       });
-
-      memberRepo.delete.mockResolvedValueOnce({ affected: 0 });
-      await expect(service.removeMember(access, 'missing-id')).rejects.toThrow(
-        NotFoundException,
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'MEMBER_REMOVED',
+          metadata: {
+            targetEmail: 'bob@sharemai.local',
+            previousRole: 'VIEWER',
+          },
+        }),
       );
+
+      memberRepo.findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.removeMember(access, ownerUser, 'missing-id'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

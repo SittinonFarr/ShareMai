@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UploadedFiles,
   UseGuards,
@@ -17,6 +18,7 @@ import {
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
+import { FolderActivitiesResult } from '../activities/activities.service';
 import {
   MAX_FILES_PER_UPLOAD,
   MAX_FILE_SIZE_BYTES,
@@ -30,6 +32,7 @@ import {
   RequestWithUserAuth,
   UserJwtGuard,
 } from '../common/guards/user-jwt.guard';
+import { extractClientIp } from '../common/request-ip.util';
 import { CreateFolderDto } from './dto/create-folder.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
 import { UpdateFolderDto } from './dto/update-folder.dto';
@@ -76,7 +79,12 @@ export class FoldersController {
     @Body() dto: CreateFolderDto,
     @UploadedFiles() files: Express.Multer.File[] | undefined,
   ): Promise<CreateFolderResult> {
-    return this.foldersService.createFolder(req.user!, dto, files);
+    return this.foldersService.createFolder(
+      req.user!,
+      dto,
+      files,
+      extractClientIp(req),
+    );
   }
 
   @Get(':name/exists')
@@ -101,15 +109,32 @@ export class FoldersController {
       req.user!,
       name,
       dto.password,
+      extractClientIp(req),
     );
+  }
+
+  @Get(':name/activities')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @RequireRoomRoles('OWNER')
+  async listRoomActivities(
+    @Req() req: RequestWithRoomAccess,
+    @Query('limit') limit?: string,
+  ): Promise<FolderActivitiesResult> {
+    const parsedLimit = limit ? Number(limit) : undefined;
+    return this.foldersService.listRoomActivities(req.roomAccess!, parsedLimit);
   }
 
   @Get(':name')
   @UseGuards(UserJwtGuard, RoomAccessGuard)
   async getRoomDetails(
     @Req() req: RequestWithRoomAccess,
+    @Query('refresh') refresh?: string,
   ): Promise<RoomDetailsResult> {
-    return this.foldersService.getRoomDetails(req.roomAccess!);
+    const skipViewLog = refresh === 'true' || refresh === '1';
+    return this.foldersService.getRoomDetails(req.roomAccess!, req.user!, {
+      ipAddress: extractClientIp(req),
+      skipViewLog,
+    });
   }
 
   @Patch(':name')
@@ -132,8 +157,9 @@ export class FoldersController {
   ): Promise<RoomMemberItem> {
     return this.foldersService.inviteMember(
       req.roomAccess!,
-      req.user!.userId,
+      req.user!,
       dto,
+      extractClientIp(req),
     );
   }
 
@@ -149,7 +175,13 @@ export class FoldersController {
     memberId: string,
     @Body() dto: UpdateMemberRoleDto,
   ): Promise<RoomMemberItem> {
-    return this.foldersService.updateMemberRole(req.roomAccess!, memberId, dto);
+    return this.foldersService.updateMemberRole(
+      req.roomAccess!,
+      req.user!,
+      memberId,
+      dto,
+      extractClientIp(req),
+    );
   }
 
   @Delete(':name/members/:memberId')
@@ -163,7 +195,12 @@ export class FoldersController {
     )
     memberId: string,
   ): Promise<{ removed: true; memberId: string }> {
-    return this.foldersService.removeMember(req.roomAccess!, memberId);
+    return this.foldersService.removeMember(
+      req.roomAccess!,
+      req.user!,
+      memberId,
+      extractClientIp(req),
+    );
   }
 
   @Post(':name/leave')
@@ -172,6 +209,10 @@ export class FoldersController {
   async leaveRoom(
     @Req() req: RequestWithRoomAccess,
   ): Promise<{ left: true }> {
-    return this.foldersService.leaveRoom(req.roomAccess!);
+    return this.foldersService.leaveRoom(
+      req.roomAccess!,
+      req.user!,
+      extractClientIp(req),
+    );
   }
 }

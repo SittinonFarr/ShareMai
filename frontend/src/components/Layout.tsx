@@ -13,6 +13,7 @@ import {
   type PageSlot,
 } from '../utils/routeOrder';
 import { getUserInitials } from '../utils/userDisplay';
+import { InboxDropdown } from './InboxDropdown';
 import { ShareMaiLogo } from './ShareMaiLogo';
 import { WindmillLandscape } from './WindmillLandscape';
 
@@ -186,6 +187,8 @@ export function Layout() {
           </div>
 
           <div className="nav-right">
+            {user && <InboxDropdown userEmail={user.email} />}
+
             {user && (
               <div className="nav-user" title={user.email}>
                 {user.avatarUrl && !avatarFailed ? (

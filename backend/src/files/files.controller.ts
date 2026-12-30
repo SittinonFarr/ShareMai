@@ -30,6 +30,7 @@ import {
   RoomAccessGuard,
 } from '../common/guards/room-access.guard';
 import { UserJwtGuard } from '../common/guards/user-jwt.guard';
+import { extractClientIp } from '../common/request-ip.util';
 import { RoomFileItem } from '../folders/folders.service';
 import { UpdateFileDto } from './dto/update-file.dto';
 import {
@@ -60,9 +61,10 @@ export class FilesController {
     @UploadedFiles() files: Express.Multer.File[] | undefined,
   ): Promise<UploadRoomFilesResult> {
     return this.filesService.uploadRoomFiles(
-      req.roomAccess!.folder.id,
+      req.roomAccess!.folder,
       req.user!,
       files,
+      extractClientIp(req),
     );
   }
 
@@ -79,9 +81,11 @@ export class FilesController {
     @Req() req: RequestWithRoomAccess,
   ): Promise<RoomFileItem> {
     return this.filesService.updateFileMetadata(
-      req.roomAccess!.folder.id,
+      req.roomAccess!.folder,
+      req.user!,
       fileId,
       dto,
+      extractClientIp(req),
     );
   }
 
@@ -96,8 +100,10 @@ export class FilesController {
     @Req() req: RequestWithRoomAccess,
   ): Promise<DownloadUrlResult> {
     return this.filesService.createDownloadUrl(
-      req.roomAccess!.folder.id,
+      req.roomAccess!.folder,
+      req.user!,
       fileId,
+      extractClientIp(req),
     );
   }
 

@@ -26,6 +26,9 @@ function RoomCard({ room }: { room: DashboardRoomSummary }) {
             >
               {room.isSearchable ? 'Searchable' : 'Private'}
             </span>
+            {room.trackActivity && (
+              <span className="tracking-badge">Tracked</span>
+            )}
           </div>
         </div>
       </div>

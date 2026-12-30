@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ActivityLogPanel } from '../components/ActivityLogPanel';
 import { FileDropzone, formatBytes } from '../components/FileDropzone';
 import { MembersPanel } from '../components/MembersPanel';
+import { PrivacyBanner } from '../components/PrivacyBanner';
 import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
 import { StorageUsageBar } from '../components/StorageUsageBar';
 import {
@@ -56,6 +58,7 @@ export function RoomPage({
   const [downloadingFileIds, setDownloadingFileIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [activityRefreshKey, setActivityRefreshKey] = useState(0);
 
   const redirectToSearchUnlock = useCallback(
     (notice: string) => {
@@ -86,8 +89,13 @@ export function RoomPage({
 
       const guestToken = getFolderToken(name);
       try {
-        const data = await getRoomDetails(name, guestToken);
+        const data = await getRoomDetails(name, guestToken, {
+          silentRefresh: silent,
+        });
         setRoom(data);
+        if (silent) {
+          setActivityRefreshKey((prev) => prev + 1);
+        }
       } catch (err) {
         if (err instanceof ApiError) {
           if (err.status === 403) {
@@ -215,6 +223,7 @@ export function RoomPage({
             }
           : prev,
       );
+      setActivityRefreshKey((prev) => prev + 1);
       cancelEditFile();
     } catch (err) {
       setFileActionError(
@@ -245,6 +254,7 @@ export function RoomPage({
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setActivityRefreshKey((prev) => prev + 1);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         redirectToSearchUnlock(
@@ -328,6 +338,8 @@ export function RoomPage({
 
   return (
     <section className="card card-wide room-workspace">
+      {room.trackActivity && <PrivacyBanner variant="room" />}
+
       <div className="room-header">
         <div className="room-header-main">
           <div className="room-title-row">
@@ -350,6 +362,9 @@ export function RoomPage({
             >
               {room.isSearchable ? 'Searchable' : 'Private'}
             </span>
+            {room.trackActivity && (
+              <span className="tracking-badge">Activity Tracked</span>
+            )}
           </div>
           {room.description && (
             <p className="room-description">{room.description}</p>
@@ -543,11 +558,19 @@ export function RoomPage({
         />
       )}
 
+      {isOwner && room.trackActivity && (
+        <ActivityLogPanel
+          roomName={room.name}
+          refreshKey={activityRefreshKey}
+        />
+      )}
+
       {isOwner && (
         <RoomSettingsPanel
           roomName={room.name}
           initialDescription={room.description}
           initialSearchable={room.isSearchable}
+          trackActivity={room.trackActivity}
           onUpdated={() => loadRoom(true)}
         />
       )}

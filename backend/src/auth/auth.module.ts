@@ -22,6 +22,6 @@ import {
       useClass: GoogleAuthLibraryTokenVerifier,
     },
   ],
-  exports: [AuthService, UserJwtGuard, UsersModule],
+  exports: [AuthService, UserJwtGuard, UsersModule, StorageModule],
 })
 export class AuthModule {}

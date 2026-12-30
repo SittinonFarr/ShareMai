@@ -13,6 +13,10 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { DataSource, Repository } from 'typeorm';
 import {
+  ActivitiesService,
+  TrackableFolderRef,
+} from '../activities/activities.service';
+import {
   DOWNLOAD_URL_EXPIRES_IN_SECONDS,
   LOCAL_DOWNLOAD_TOKEN_PURPOSE,
   MAX_ACTIVE_FILES_PER_ROOM,
@@ -35,6 +39,7 @@ import {
 } from '../common/storage-quota.util';
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
+import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
 import { resolveSafeLocalPath } from '../storage/local-path.util';
 import {
@@ -74,6 +79,29 @@ interface RoomUsageRow {
   used_storage_bytes: number | string;
 }
 
+type FileRoomContext =
+  | string
+  | (Pick<FolderEntity, 'id' | 'name' | 'ownerId' | 'trackActivity'> & {
+      owner?: { email?: string | null } | null;
+    });
+
+function resolveFolderId(room: FileRoomContext): string {
+  return typeof room === 'string' ? room : room.id;
+}
+
+function toTrackableRoom(room: FileRoomContext): TrackableFolderRef | null {
+  if (typeof room === 'string') {
+    return null;
+  }
+  return {
+    id: room.id,
+    name: room.name,
+    ownerId: room.ownerId,
+    ownerEmail: room.owner?.email ?? null,
+    trackActivity: Boolean(room.trackActivity),
+  };
+}
+
 @Injectable()
 export class FilesService {
   constructor(
@@ -86,13 +114,16 @@ export class FilesService {
     private readonly storageProvider: StorageProvider,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService<EnvConfig, true>,
+    private readonly activitiesService: ActivitiesService,
   ) {}
 
   async uploadRoomFiles(
-    folderId: string,
+    room: FileRoomContext,
     user: AuthenticatedUser,
     files: Express.Multer.File[] | undefined,
+    ipAddress: string | null = null,
   ): Promise<UploadRoomFilesResult> {
+    const folderId = resolveFolderId(room);
     const validatedFiles = validateUploadFiles(files, { minFiles: 1 });
 
     // Pre-flight quota check BEFORE writing any objects to storage
@@ -169,6 +200,24 @@ export class FilesService {
             avatarUrl: null,
           };
 
+      const trackableRoom = toTrackableRoom(room);
+      if (trackableRoom) {
+        for (const entity of savedFiles) {
+          await this.activitiesService.recordActivity(trackableRoom, {
+            action: 'FILE_UPLOADED',
+            actorUserId: user.userId,
+            actorEmail: user.email,
+            fileId: entity.id,
+            ipAddress,
+            metadata: {
+              fileName: entity.originalName,
+              sizeBytes: entity.sizeBytes,
+              mimeType: entity.mimeType,
+            },
+          });
+        }
+      }
+
       return {
         files: savedFiles.map((entity) =>
           toRoomFileItem(entity, uploaderProfile),
@@ -185,10 +234,13 @@ export class FilesService {
   }
 
   async updateFileMetadata(
-    folderId: string,
+    room: FileRoomContext,
+    actor: AuthenticatedUser,
     fileId: string,
     dto: UpdateFileDto,
+    ipAddress: string | null = null,
   ): Promise<RoomFileItem> {
+    const folderId = resolveFolderId(room);
     if (dto.originalName === undefined && dto.description === undefined) {
       throw new BadRequestException(
         'At least one of originalName or description must be provided',
@@ -203,6 +255,7 @@ export class FilesService {
       throw new NotFoundException('File not found in this room');
     }
 
+    const previousName = file.originalName;
     if (dto.originalName !== undefined) {
       file.originalName = sanitizeOriginalName(dto.originalName);
     }
@@ -212,13 +265,33 @@ export class FilesService {
 
     const saved = await this.fileRepository.save(file);
     saved.uploadedByUser = file.uploadedByUser;
+
+    const trackableRoom = toTrackableRoom(room);
+    if (trackableRoom) {
+      await this.activitiesService.recordActivity(trackableRoom, {
+        action: 'FILE_UPDATED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        fileId: saved.id,
+        ipAddress,
+        metadata: {
+          previousName,
+          originalName: saved.originalName,
+          descriptionUpdated: dto.description !== undefined,
+        },
+      });
+    }
+
     return toRoomFileItem(saved);
   }
 
   async createDownloadUrl(
-    folderId: string,
+    room: FileRoomContext,
+    actor: AuthenticatedUser,
     fileId: string,
+    ipAddress: string | null = null,
   ): Promise<DownloadUrlResult> {
+    const folderId = resolveFolderId(room);
     const file = await this.fileRepository.findOne({
       where: { id: fileId, folderId },
     });
@@ -232,6 +305,21 @@ export class FilesService {
       file.originalName,
       DOWNLOAD_URL_EXPIRES_IN_SECONDS,
     );
+
+    const trackableRoom = toTrackableRoom(room);
+    if (trackableRoom) {
+      await this.activitiesService.recordActivity(trackableRoom, {
+        action: 'FILE_DOWNLOADED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        fileId: file.id,
+        ipAddress,
+        metadata: {
+          fileName: file.originalName,
+          sizeBytes: file.sizeBytes,
+        },
+      });
+    }
 
     return {
       downloadUrl,

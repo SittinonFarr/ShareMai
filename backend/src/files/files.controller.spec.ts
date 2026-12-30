@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
+import { ActivitiesService } from '../activities/activities.service';
 import { configureApp } from '../app.setup';
 import { LOCAL_DOWNLOAD_TOKEN_PURPOSE } from '../common/constants';
 import { RoomAccessGuard } from '../common/guards/room-access.guard';
@@ -67,6 +68,12 @@ describe('FilesController (GCS mode & RBAC)', () => {
             upload: jest.fn(),
             getDownloadUrl: jest.fn(),
             deleteObjects: jest.fn(),
+          },
+        },
+        {
+          provide: ActivitiesService,
+          useValue: {
+            recordActivity: jest.fn().mockResolvedValue(null),
           },
         },
       ],

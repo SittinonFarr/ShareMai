@@ -38,6 +38,9 @@ export class FolderEntity {
   @Column({ name: 'password_hash', type: 'text', nullable: true })
   passwordHash: string | null;
 
+  @Column({ name: 'track_activity', type: 'boolean', default: false })
+  trackActivity: boolean;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

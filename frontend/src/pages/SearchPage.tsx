@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { PrivacyBanner } from '../components/PrivacyBanner';
 import {
   ApiError,
   checkFolderExists,
@@ -24,6 +25,8 @@ export function SearchPage() {
     locationState?.notice ?? null,
   );
   const [matchedRoomName, setMatchedRoomName] = useState<string | null>(null);
+  const [matchedRoomTrackActivity, setMatchedRoomTrackActivity] =
+    useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -40,6 +43,7 @@ export function SearchPage() {
 
   const resetMatchedRoom = useCallback(() => {
     setMatchedRoomName(null);
+    setMatchedRoomTrackActivity(false);
     setPassword('');
     setShowPassword(false);
   }, []);
@@ -63,6 +67,7 @@ export function SearchPage() {
         return;
       }
       setMatchedRoomName(trimmed);
+      setMatchedRoomTrackActivity(res.trackActivity);
       setPassword('');
       setShowPassword(false);
     } catch (err) {
@@ -180,6 +185,8 @@ export function SearchPage() {
               <span className="role-badge role-viewer">VIEWER</span>
             </div>
           </div>
+
+          {matchedRoomTrackActivity && <PrivacyBanner variant="pre-unlock" />}
 
           <div className="form-field">
             <label htmlFor="unlock-folder-password">Guest Password</label>

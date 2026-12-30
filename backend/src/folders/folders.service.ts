@@ -15,6 +15,11 @@ import { isEmail } from 'class-validator';
 import { randomUUID } from 'node:crypto';
 import { DataSource, In, Repository } from 'typeorm';
 import {
+  ActivitiesService,
+  FolderActivitiesResult,
+  TrackableFolderRef,
+} from '../activities/activities.service';
+import {
   BCRYPT_COST,
   MAX_ACTIVE_FILES_PER_ROOM,
   MAX_ROOM_STORAGE_BYTES,
@@ -37,6 +42,7 @@ import {
   toRoomFileItem,
   uploadRoomFileBatch,
 } from '../common/room-file.util';
+import { emitSecurityEvent } from '../common/security-logger.util';
 import {
   assertRoomQuota,
   validateUploadFiles,
@@ -45,6 +51,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   STORAGE_PROVIDER,
   StorageProvider,
@@ -64,6 +71,7 @@ export interface DashboardRoomSummary {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: RoomRole;
   owner: UserProfile;
   fileCount: number;
@@ -85,6 +93,7 @@ export interface CreateFolderResult {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: 'OWNER';
   fileCount: number;
   usedStorageBytes: number;
@@ -99,11 +108,13 @@ export type FolderExistsResult =
       access: 'member';
       requiresPassword: false;
       role: RoomRole;
+      trackActivity: boolean;
     }
   | {
       exists: true;
       access: 'guest';
       requiresPassword: true;
+      trackActivity: boolean;
     };
 
 export interface VerifyFolderResult {
@@ -129,6 +140,7 @@ export interface RoomDetailsResult {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: RoomRole;
   accessType: RoomAccessType;
   owner: UserProfile;
@@ -147,7 +159,23 @@ export interface UpdateRoomResult {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   updatedAt: string;
+}
+
+function toTrackableFolderRef(
+  folder: Pick<FolderEntity, 'id' | 'name' | 'ownerId' | 'trackActivity'> & {
+    owner?: { email?: string | null } | null;
+  },
+  fallbackOwnerEmail?: string,
+): TrackableFolderRef {
+  return {
+    id: folder.id,
+    name: folder.name,
+    ownerId: folder.ownerId,
+    ownerEmail: folder.owner?.email ?? fallbackOwnerEmail ?? null,
+    trackActivity: Boolean(folder.trackActivity),
+  };
 }
 
 interface ParsedInitialMember {
@@ -267,6 +295,8 @@ export class FoldersService {
     @Inject(STORAGE_PROVIDER)
     private readonly storageProvider: StorageProvider,
     private readonly jwtService: JwtService,
+    private readonly activitiesService: ActivitiesService,
+    private readonly notificationsService: NotificationsService,
   ) {}
 
   async listDashboardRooms(
@@ -315,6 +345,7 @@ export class FoldersService {
         name: folder.name,
         description: folder.description ?? '',
         isSearchable: folder.isSearchable,
+        trackActivity: Boolean(folder.trackActivity),
         role,
         owner: toUserProfile(folder.owner),
         fileCount: stats.fileCount,
@@ -339,6 +370,7 @@ export class FoldersService {
     user: AuthenticatedUser,
     dto: CreateFolderDto,
     files: Express.Multer.File[] | undefined,
+    ipAddress: string | null = null,
   ): Promise<CreateFolderResult> {
     const validatedFiles = validateUploadFiles(files, { minFiles: 0 });
     assertRoomQuota({
@@ -348,6 +380,7 @@ export class FoldersService {
     });
 
     const isSearchable = Boolean(dto.isSearchable);
+    const trackActivity = Boolean(dto.trackActivity);
     let passwordHash: string | null = null;
     if (isSearchable) {
       if (
@@ -401,6 +434,7 @@ export class FoldersService {
           ownerId: user.userId,
           isSearchable,
           passwordHash,
+          trackActivity,
         });
         const persistedFolder = await manager.save(FolderEntity, folder);
 
@@ -441,11 +475,61 @@ export class FoldersService {
         0,
       );
 
+      if (initialMembers.length > 0) {
+        await this.notificationsService.createManyNotifications(
+          initialMembers.map((member) => ({
+            recipientEmail: member.email,
+            folderId: savedFolder.id,
+            folderName: savedFolder.name,
+            type: 'ROOM_INVITE',
+            title: `Invited to ${savedFolder.name}`,
+            message: `${user.email} invited you to ${savedFolder.name} as ${member.role}.`,
+          })),
+        );
+      }
+
+      const trackableFolder = toTrackableFolderRef(savedFolder, user.email);
+      await this.activitiesService.recordActivity(trackableFolder, {
+        action: 'ROOM_CREATED',
+        actorUserId: user.userId,
+        actorEmail: user.email,
+        ipAddress,
+        metadata: {
+          isSearchable: savedFolder.isSearchable,
+          initialFileCount: preparedFiles.length,
+          initialMemberCount: initialMembers.length,
+        },
+      });
+      for (const member of initialMembers) {
+        await this.activitiesService.recordActivity(trackableFolder, {
+          action: 'MEMBER_INVITED',
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          ipAddress,
+          metadata: { targetEmail: member.email, role: member.role },
+        });
+      }
+      for (const item of preparedFiles) {
+        await this.activitiesService.recordActivity(trackableFolder, {
+          action: 'FILE_UPLOADED',
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          fileId: item.id,
+          ipAddress,
+          metadata: {
+            fileName: item.originalName,
+            sizeBytes: item.sizeBytes,
+            mimeType: item.mimeType,
+          },
+        });
+      }
+
       return {
         id: savedFolder.id,
         name: savedFolder.name,
         description: savedFolder.description,
         isSearchable: savedFolder.isSearchable,
+        trackActivity: Boolean(savedFolder.trackActivity),
         role: 'OWNER',
         fileCount: preparedFiles.length,
         usedStorageBytes,
@@ -470,11 +554,13 @@ export class FoldersService {
   ): Promise<FolderExistsResult> {
     const folder = await this.folderRepository.findOne({
       where: { name },
-      select: ['id', 'name', 'ownerId', 'isSearchable'],
+      select: ['id', 'name', 'ownerId', 'isSearchable', 'trackActivity'],
     });
     if (!folder) {
       throw new NotFoundException('Room not found');
     }
+
+    const trackActivity = Boolean(folder.trackActivity);
 
     if (folder.ownerId === user.userId) {
       return {
@@ -482,6 +568,7 @@ export class FoldersService {
         access: 'member',
         requiresPassword: false,
         role: 'OWNER',
+        trackActivity,
       };
     }
 
@@ -499,6 +586,7 @@ export class FoldersService {
         access: 'member',
         requiresPassword: false,
         role: member.role,
+        trackActivity,
       };
     }
 
@@ -507,6 +595,7 @@ export class FoldersService {
         exists: true,
         access: 'guest',
         requiresPassword: true,
+        trackActivity,
       };
     }
 
@@ -517,27 +606,35 @@ export class FoldersService {
     user: AuthenticatedUser,
     name: string,
     password: string,
+    ipAddress: string | null = null,
   ): Promise<VerifyFolderResult> {
     const folder = await this.folderRepository.findOne({
       where: { name },
-      select: ['id', 'name', 'isSearchable', 'passwordHash'],
+      relations: { owner: true },
     });
     if (!folder || !folder.isSearchable || !folder.passwordHash) {
       throw new NotFoundException('Room not found');
     }
 
+    const trackableFolder = toTrackableFolderRef(folder);
     const passwordMatch = await bcrypt.compare(password, folder.passwordHash);
     if (!passwordMatch) {
-      this.logger.warn(
-        JSON.stringify({
-          event: 'ACCESS_DENIED',
-          reason: 'INVALID_GUEST_PASSWORD',
-          folderId: folder.id,
-          folderName: folder.name,
-          userId: user.userId,
-          actorEmail: user.email,
-        }),
-      );
+      emitSecurityEvent(this.logger, {
+        event: 'ACCESS_DENIED',
+        reason: 'INVALID_GUEST_PASSWORD',
+        folderId: folder.id,
+        folderName: folder.name,
+        userId: user.userId,
+        actorEmail: user.email,
+        ipAddress,
+      });
+      await this.activitiesService.recordActivity(trackableFolder, {
+        action: 'ACCESS_DENIED',
+        actorUserId: user.userId,
+        actorEmail: user.email,
+        ipAddress,
+        metadata: { reason: 'INVALID_GUEST_PASSWORD' },
+      });
       throw new UnauthorizedException('Invalid password');
     }
 
@@ -553,6 +650,14 @@ export class FoldersService {
       { expiresIn: ROOM_GUEST_JWT_TTL_SECONDS },
     );
 
+    await this.activitiesService.recordActivity(trackableFolder, {
+      action: 'GUEST_UNLOCKED',
+      actorUserId: user.userId,
+      actorEmail: user.email,
+      ipAddress,
+      metadata: { role: 'VIEWER' },
+    });
+
     return {
       roomAccessToken,
       role: 'VIEWER',
@@ -560,7 +665,11 @@ export class FoldersService {
     };
   }
 
-  async getRoomDetails(access: RoomAccessContext): Promise<RoomDetailsResult> {
+  async getRoomDetails(
+    access: RoomAccessContext,
+    actor?: AuthenticatedUser,
+    options?: { ipAddress?: string | null; skipViewLog?: boolean },
+  ): Promise<RoomDetailsResult> {
     const folder = access.folder;
 
     const files = await this.fileRepository.find({
@@ -583,11 +692,25 @@ export class FoldersService {
       0,
     );
 
+    if (actor && !options?.skipViewLog) {
+      await this.activitiesService.recordActivity(toTrackableFolderRef(folder), {
+        action: 'ROOM_VIEWED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        ipAddress: options?.ipAddress ?? null,
+        metadata: {
+          role: access.role,
+          accessType: access.accessType,
+        },
+      });
+    }
+
     return {
       id: folder.id,
       name: folder.name,
       description: folder.description ?? '',
       isSearchable: folder.isSearchable,
+      trackActivity: Boolean(folder.trackActivity),
       role: access.role,
       accessType: access.accessType,
       owner: toUserProfile(folder.owner),
@@ -600,6 +723,13 @@ export class FoldersService {
       members: members.map(toMemberItem),
       files: files.map((file) => toRoomFileItem(file)),
     };
+  }
+
+  async listRoomActivities(
+    access: RoomAccessContext,
+    limit?: number,
+  ): Promise<FolderActivitiesResult> {
+    return this.activitiesService.listFolderActivities(access.folder, limit);
   }
 
   async updateRoomSettings(
@@ -649,14 +779,16 @@ export class FoldersService {
       name: saved.name,
       description: saved.description,
       isSearchable: saved.isSearchable,
+      trackActivity: Boolean(saved.trackActivity),
       updatedAt: new Date(saved.updatedAt ?? new Date()).toISOString(),
     };
   }
 
   async inviteMember(
     access: RoomAccessContext,
-    actorUserId: string,
+    actor: AuthenticatedUser,
     dto: InviteMemberDto,
+    ipAddress: string | null = null,
   ): Promise<RoomMemberItem> {
     const email = dto.email.trim().toLowerCase();
     const role: MemberRole = dto.role ?? 'VIEWER';
@@ -672,12 +804,33 @@ export class FoldersService {
       email,
       userId: existingUser?.id ?? null,
       role,
-      invitedByUserId: actorUserId,
+      invitedByUserId: actor.userId,
     });
 
     try {
       const saved = await this.folderMemberRepository.save(entity);
       saved.user = existingUser;
+
+      await this.notificationsService.createNotification({
+        recipientEmail: email,
+        folderId: access.folder.id,
+        folderName: access.folder.name,
+        type: 'ROOM_INVITE',
+        title: `Invited to ${access.folder.name}`,
+        message: `${actor.email} invited you to ${access.folder.name} as ${role}.`,
+      });
+
+      await this.activitiesService.recordActivity(
+        toTrackableFolderRef(access.folder),
+        {
+          action: 'MEMBER_INVITED',
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          ipAddress,
+          metadata: { targetEmail: email, role },
+        },
+      );
+
       return toMemberItem(saved);
     } catch (error) {
       if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
@@ -689,8 +842,10 @@ export class FoldersService {
 
   async updateMemberRole(
     access: RoomAccessContext,
+    actor: AuthenticatedUser,
     memberId: string,
     dto: UpdateMemberRoleDto,
+    ipAddress: string | null = null,
   ): Promise<RoomMemberItem> {
     const member = await this.folderMemberRepository.findOne({
       where: { id: memberId, folderId: access.folder.id },
@@ -700,26 +855,79 @@ export class FoldersService {
       throw new NotFoundException('Member not found in this room');
     }
 
+    const previousRole = member.role;
     member.role = dto.role;
     const saved = await this.folderMemberRepository.save(member);
+
+    if (previousRole !== dto.role) {
+      await this.notificationsService.createNotification({
+        recipientEmail: member.email,
+        folderId: access.folder.id,
+        folderName: access.folder.name,
+        type: 'ROLE_CHANGED',
+        title: `Role updated in ${access.folder.name}`,
+        message: `Your role in ${access.folder.name} changed from ${previousRole} to ${dto.role}.`,
+      });
+
+      await this.activitiesService.recordActivity(
+        toTrackableFolderRef(access.folder),
+        {
+          action: 'MEMBER_ROLE_CHANGED',
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          ipAddress,
+          metadata: {
+            targetEmail: member.email,
+            previousRole,
+            newRole: dto.role,
+          },
+        },
+      );
+    }
+
     return toMemberItem(saved);
   }
 
   async removeMember(
     access: RoomAccessContext,
+    actor: AuthenticatedUser,
     memberId: string,
+    ipAddress: string | null = null,
   ): Promise<{ removed: true; memberId: string }> {
-    const result = await this.folderMemberRepository.delete({
+    const existing = await this.folderMemberRepository.findOne({
+      where: { id: memberId, folderId: access.folder.id },
+    });
+    if (!existing) {
+      throw new NotFoundException('Member not found in this room');
+    }
+
+    await this.folderMemberRepository.delete({
       id: memberId,
       folderId: access.folder.id,
     });
-    if (!result.affected || result.affected === 0) {
-      throw new NotFoundException('Member not found in this room');
-    }
+
+    await this.activitiesService.recordActivity(
+      toTrackableFolderRef(access.folder),
+      {
+        action: 'MEMBER_REMOVED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        ipAddress,
+        metadata: {
+          targetEmail: existing.email,
+          previousRole: existing.role,
+        },
+      },
+    );
+
     return { removed: true, memberId };
   }
 
-  async leaveRoom(access: RoomAccessContext): Promise<{ left: true }> {
+  async leaveRoom(
+    access: RoomAccessContext,
+    actor: AuthenticatedUser,
+    ipAddress: string | null = null,
+  ): Promise<{ left: true }> {
     if (access.accessType === 'owner') {
       throw new BadRequestException('Room owner cannot leave their own room');
     }
@@ -731,6 +939,18 @@ export class FoldersService {
       id: access.memberId,
       folderId: access.folder.id,
     });
+
+    await this.activitiesService.recordActivity(
+      toTrackableFolderRef(access.folder),
+      {
+        action: 'MEMBER_LEFT',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        ipAddress,
+        metadata: { role: access.role },
+      },
+    );
+
     return { left: true };
   }
 

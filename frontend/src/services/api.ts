@@ -11,6 +11,32 @@ export type MemberRole = 'EDITOR' | 'VIEWER';
 export type RoomRole = 'OWNER' | MemberRole;
 export type RoomAccessType = 'owner' | 'member' | 'guest';
 
+export type ActivityAction =
+  | 'ROOM_CREATED'
+  | 'ROOM_VIEWED'
+  | 'MEMBER_INVITED'
+  | 'MEMBER_ROLE_CHANGED'
+  | 'MEMBER_REMOVED'
+  | 'MEMBER_LEFT'
+  | 'FILE_UPLOADED'
+  | 'FILE_UPDATED'
+  | 'FILE_DELETED'
+  | 'FILE_RESTORED'
+  | 'FILE_DOWNLOADED'
+  | 'FILE_PREVIEWED'
+  | 'GUEST_UNLOCKED'
+  | 'ACCESS_DENIED'
+  | 'ROOM_TRASHED'
+  | 'ROOM_RESTORED';
+
+export type NotificationType =
+  | 'ROOM_INVITE'
+  | 'ROLE_CHANGED'
+  | 'FILE_VERIFIED'
+  | 'FILE_QUARANTINED'
+  | 'ROOM_ACTIVITY'
+  | 'ROOM_TRASHED';
+
 export interface HealthResponse {
   status: string;
 }
@@ -29,6 +55,7 @@ export interface DashboardRoomSummary {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: RoomRole;
   owner: AuthUser;
   fileCount: number;
@@ -55,6 +82,7 @@ export interface CreateRoomInput {
   description: string;
   isSearchable: boolean;
   password?: string;
+  trackActivity: boolean;
   members: InitialMemberInput[];
   files: File[];
 }
@@ -64,6 +92,7 @@ export interface CreateRoomResponse {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: 'OWNER';
   fileCount: number;
   usedStorageBytes: number;
@@ -78,11 +107,13 @@ export type FolderExistsResponse =
       access: 'member';
       requiresPassword: false;
       role: RoomRole;
+      trackActivity: boolean;
     }
   | {
       exists: true;
       access: 'guest';
       requiresPassword: true;
+      trackActivity: boolean;
     };
 
 export interface VerifyFolderResponse {
@@ -117,6 +148,7 @@ export interface RoomDetailsResponse {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   role: RoomRole;
   accessType: RoomAccessType;
   owner: AuthUser;
@@ -141,7 +173,51 @@ export interface UpdateRoomSettingsResponse {
   name: string;
   description: string;
   isSearchable: boolean;
+  trackActivity: boolean;
   updatedAt: string;
+}
+
+export interface FolderActivityItem {
+  id: string;
+  folderId: string;
+  fileId: string | null;
+  actorUserId: string | null;
+  actorEmail: string;
+  action: ActivityAction;
+  ipAddress: string | null;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface RoomActivitiesResponse {
+  trackActivity: boolean;
+  activities: FolderActivityItem[];
+}
+
+export interface NotificationItem {
+  id: string;
+  folderId: string | null;
+  folderName: string | null;
+  type: NotificationType;
+  title: string;
+  message: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface InboxResponse {
+  items: NotificationItem[];
+  unreadCount: number;
+}
+
+export interface MarkNotificationReadResponse {
+  notification: NotificationItem;
+  unreadCount: number;
+}
+
+export interface MarkAllNotificationsReadResponse {
+  updatedCount: number;
+  unreadCount: number;
 }
 
 export interface UploadRoomFilesResponse {
@@ -343,6 +419,7 @@ export function createRoom(
   formData.append('name', input.name.trim());
   formData.append('description', input.description.trim());
   formData.append('isSearchable', String(input.isSearchable));
+  formData.append('trackActivity', String(input.trackActivity));
   if (input.isSearchable && input.password) {
     formData.append('password', input.password);
   }
@@ -384,10 +461,50 @@ export function verifyFolderPassword(
 export function getRoomDetails(
   name: string,
   roomAccessToken?: string | null,
+  options?: { silentRefresh?: boolean },
 ): Promise<RoomDetailsResponse> {
+  const query = options?.silentRefresh ? '?refresh=1' : '';
   return requestJson<RoomDetailsResponse>(
-    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}`,
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}${query}`,
     { headers: buildRoomHeaders(roomAccessToken) },
+  );
+}
+
+export function getRoomActivities(
+  name: string,
+  limit = 100,
+): Promise<RoomActivitiesResponse> {
+  return requestJson<RoomActivitiesResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/activities?limit=${limit}`,
+    { headers: buildUserAuthHeaders() },
+  );
+}
+
+export function listNotifications(): Promise<InboxResponse> {
+  return requestJson<InboxResponse>(`${API_BASE_URL}/api/notifications`, {
+    headers: buildUserAuthHeaders(),
+  });
+}
+
+export function markNotificationRead(
+  notificationId: string,
+): Promise<MarkNotificationReadResponse> {
+  return requestJson<MarkNotificationReadResponse>(
+    `${API_BASE_URL}/api/notifications/${encodeURIComponent(notificationId)}/read`,
+    {
+      method: 'PATCH',
+      headers: buildUserAuthHeaders(),
+    },
+  );
+}
+
+export function markAllNotificationsRead(): Promise<MarkAllNotificationsReadResponse> {
+  return requestJson<MarkAllNotificationsReadResponse>(
+    `${API_BASE_URL}/api/notifications/read-all`,
+    {
+      method: 'PATCH',
+      headers: buildUserAuthHeaders(),
+    },
   );
 }
 

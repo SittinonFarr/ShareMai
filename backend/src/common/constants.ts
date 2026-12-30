@@ -17,3 +17,37 @@ export const LOCAL_DOWNLOAD_TOKEN_PURPOSE = 'local-download';
 export const MEMBER_ROLES = ['EDITOR', 'VIEWER'] as const;
 export type MemberRole = (typeof MEMBER_ROLES)[number];
 export type RoomRole = 'OWNER' | MemberRole;
+
+export const ACTIVITY_ACTIONS = [
+  'ROOM_CREATED',
+  'ROOM_VIEWED',
+  'MEMBER_INVITED',
+  'MEMBER_ROLE_CHANGED',
+  'MEMBER_REMOVED',
+  'MEMBER_LEFT',
+  'FILE_UPLOADED',
+  'FILE_UPDATED',
+  'FILE_DELETED',
+  'FILE_RESTORED',
+  'FILE_DOWNLOADED',
+  'FILE_PREVIEWED',
+  'GUEST_UNLOCKED',
+  'ACCESS_DENIED',
+  'ROOM_TRASHED',
+  'ROOM_RESTORED',
+] as const;
+export type ActivityAction = (typeof ACTIVITY_ACTIONS)[number];
+
+export const NOTIFICATION_TYPES = [
+  'ROOM_INVITE',
+  'ROLE_CHANGED',
+  'FILE_VERIFIED',
+  'FILE_QUARANTINED',
+  'ROOM_ACTIVITY',
+  'ROOM_TRASHED',
+] as const;
+export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+export const DEFAULT_ACTIVITY_LIMIT = 100;
+export const MAX_ACTIVITY_LIMIT = 200;
+export const DEFAULT_NOTIFICATION_LIMIT = 50;

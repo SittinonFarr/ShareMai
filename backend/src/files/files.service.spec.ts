@@ -11,6 +11,7 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { DataSource, Repository } from 'typeorm';
+import { ActivitiesService } from '../activities/activities.service';
 import {
   LOCAL_DOWNLOAD_TOKEN_PURPOSE,
   MAX_ACTIVE_FILES_PER_ROOM,
@@ -53,6 +54,9 @@ describe('FilesService', () => {
     query: jest.Mock;
     transaction: jest.Mock;
   };
+  let activitiesService: {
+    recordActivity: jest.Mock;
+  };
 
   function makeService(driver: 'local' | 'gcs' = 'local'): FilesService {
     const configService = {
@@ -70,6 +74,7 @@ describe('FilesService', () => {
       storageProvider,
       jwtService,
       configService,
+      activitiesService as unknown as ActivitiesService,
     );
   }
 
@@ -111,6 +116,9 @@ describe('FilesService', () => {
     dataSource = {
       query: jest.fn().mockResolvedValue([{ file_count: 0, used_storage_bytes: 0 }]),
       transaction: jest.fn(),
+    };
+    activitiesService = {
+      recordActivity: jest.fn().mockResolvedValue(null),
     };
   });
 
@@ -203,13 +211,22 @@ describe('FilesService', () => {
     });
   });
 
-  describe('updateFileMetadata', () => {
-    it('updates sanitized originalName and description and rejects empty payloads', async () => {
-      const service = makeService('local');
+  describe('updateFileMetadata & download activity recording', () => {
+    const actor = { userId: 'u1', email: 'alice@sharemai.local' };
 
-      await expect(service.updateFileMetadata('f1', 'file-1', {})).rejects.toThrow(
-        BadRequestException,
-      );
+    it('updates sanitized originalName and description, records FILE_UPDATED, and rejects empty payloads', async () => {
+      const service = makeService('local');
+      const trackedRoom = {
+        id: 'f1',
+        name: 'audited_room',
+        ownerId: 'u1',
+        owner: { email: 'alice@sharemai.local' },
+        trackActivity: true,
+      };
+
+      await expect(
+        service.updateFileMetadata(trackedRoom, actor, 'file-1', {}),
+      ).rejects.toThrow(BadRequestException);
 
       fileRepo.findOne.mockResolvedValueOnce({
         id: 'file-1',
@@ -229,13 +246,72 @@ describe('FilesService', () => {
         updatedAt: new Date(),
       });
 
-      const updated = await service.updateFileMetadata('f1', 'file-1', {
-        originalName: '../renamed.txt',
-        description: 'Final draft',
-      });
+      const updated = await service.updateFileMetadata(
+        trackedRoom,
+        actor,
+        'file-1',
+        {
+          originalName: '../renamed.txt',
+          description: 'Final draft',
+        },
+        '203.0.113.10',
+      );
 
       expect(updated.originalName).toBe('renamed.txt');
       expect(updated.description).toBe('Final draft');
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'FILE_UPDATED',
+          fileId: 'file-1',
+          ipAddress: '203.0.113.10',
+          metadata: {
+            previousName: 'old.txt',
+            originalName: 'renamed.txt',
+            descriptionUpdated: true,
+          },
+        }),
+      );
+    });
+
+    it('records FILE_DOWNLOADED when creating a signed download URL', async () => {
+      const service = makeService('local');
+      const trackedRoom = {
+        id: 'f1',
+        name: 'audited_room',
+        ownerId: 'u-owner',
+        owner: { email: 'alice@sharemai.local' },
+        trackActivity: true,
+      };
+      fileRepo.findOne.mockResolvedValueOnce({
+        id: 'file-2',
+        folderId: 'f1',
+        originalName: 'report.pdf',
+        storageKey: 'rooms/f1/report.pdf',
+        sizeBytes: 2048,
+      });
+      storageProvider.getDownloadUrl.mockResolvedValueOnce(
+        'http://localhost:3000/api/files/local-download?token=abc',
+      );
+
+      const res = await service.createDownloadUrl(
+        trackedRoom,
+        { userId: 'u-bob', email: 'bob@sharemai.local' },
+        'file-2',
+        '198.51.100.2',
+      );
+
+      expect(res.downloadUrl).toContain('local-download');
+      expect(activitiesService.recordActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'f1', trackActivity: true }),
+        expect.objectContaining({
+          action: 'FILE_DOWNLOADED',
+          actorEmail: 'bob@sharemai.local',
+          fileId: 'file-2',
+          ipAddress: '198.51.100.2',
+          metadata: { fileName: 'report.pdf', sizeBytes: 2048 },
+        }),
+      );
     });
   });
 

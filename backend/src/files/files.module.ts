@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ActivitiesModule } from '../activities/activities.module';
 import { AuthModule } from '../auth/auth.module';
 import { FileEntity } from '../database/entities/file.entity';
 import { UserEntity } from '../database/entities/user.entity';
@@ -14,6 +15,7 @@ import { FilesService } from './files.service';
     AuthModule,
     StorageModule,
     FoldersModule,
+    ActivitiesModule,
   ],
   controllers: [FilesController],
   providers: [FilesService],

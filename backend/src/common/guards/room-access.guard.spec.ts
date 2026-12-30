@@ -1,6 +1,7 @@
 import {
   ExecutionContext,
   ForbiddenException,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -302,6 +303,57 @@ describe('RoomAccessGuard', () => {
       await expect(guard.canActivate(context)).rejects.toThrow(
         ForbiddenException,
       );
+    }
+  });
+
+  it('emits structured ACCESS_DENIED logs on cross-room token and insufficient role failures', async () => {
+    const warnSpy = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+
+    try {
+      const hash = '$2a$10$roomapasswordhash123456';
+      folderRepo.findOne.mockResolvedValue({
+        id: 'f1',
+        name: 'room_a',
+        ownerId: 'u-owner',
+        isSearchable: true,
+        passwordHash: hash,
+      });
+
+      const crossRoomToken = jwtService.sign(
+        {
+          purpose: ROOM_GUEST_TOKEN_PURPOSE,
+          userId: 'u-guest',
+          folderId: 'f2',
+          folderName: 'room_b',
+          role: 'VIEWER',
+          pwdVersion: computePasswordVersion(hash),
+        },
+        { expiresIn: 3600 },
+      );
+
+      const { context } = makeContext({
+        user: { userId: 'u-guest', email: 'guest@sharemai.local' },
+        folderName: 'room_a',
+        roomToken: crossRoomToken,
+      });
+      await expect(guard.canActivate(context)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      expect(warnSpy).toHaveBeenCalled();
+      const logPayload = JSON.parse(
+        warnSpy.mock.calls[warnSpy.mock.calls.length - 1][0] as string,
+      ) as Record<string, unknown>;
+      expect(logPayload).toMatchObject({
+        event: 'ACCESS_DENIED',
+        reason: 'CROSS_ROOM_TOKEN_DENIED',
+        folderName: 'room_a',
+        actorEmail: 'guest@sharemai.local',
+      });
+    } finally {
+      warnSpy.mockRestore();
     }
   });
 });

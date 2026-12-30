@@ -55,5 +55,10 @@ export class CreateFolderDto {
   password?: string;
 
   @IsOptional()
+  @Transform(({ value }) => parseBooleanInput(value))
+  @IsBoolean({ message: 'trackActivity must be a boolean' })
+  trackActivity?: boolean;
+
+  @IsOptional()
   members?: unknown;
 }

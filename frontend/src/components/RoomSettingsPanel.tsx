@@ -5,6 +5,7 @@ interface RoomSettingsPanelProps {
   roomName: string;
   initialDescription: string;
   initialSearchable: boolean;
+  trackActivity: boolean;
   onUpdated: () => Promise<void> | void;
 }
 
@@ -12,6 +13,7 @@ export function RoomSettingsPanel({
   roomName,
   initialDescription,
   initialSearchable,
+  trackActivity,
   onUpdated,
 }: RoomSettingsPanelProps) {
   const [description, setDescription] = useState(initialDescription);
@@ -134,6 +136,23 @@ export function RoomSettingsPanel({
             />
           </div>
         )}
+
+        <div className="locked-setting-box">
+          <div className="locked-setting-header">
+            <span className="field-label" style={{ margin: 0 }}>
+              Activity Tracking
+            </span>
+            <span
+              className={`tracking-badge${trackActivity ? '' : ' is-off'}`}
+            >
+              {trackActivity ? 'Enabled · Locked' : 'Disabled · Locked'}
+            </span>
+          </div>
+          <small className="field-hint">
+            Locked permanently at room creation so visitor privacy guarantees
+            never silently change.
+          </small>
+        </div>
 
         {error && (
           <div className="alert error" role="alert">

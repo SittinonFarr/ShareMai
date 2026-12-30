@@ -18,6 +18,7 @@ export function CreateRoomPage() {
   const [isSearchable, setIsSearchable] = useState(false);
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [trackActivity, setTrackActivity] = useState(false);
 
   const [memberEmail, setMemberEmail] = useState('');
   const [memberRole, setMemberRole] = useState<MemberRole>('VIEWER');
@@ -81,6 +82,7 @@ export function CreateRoomPage() {
           description,
           isSearchable,
           password: isSearchable ? password : undefined,
+          trackActivity,
           members,
           files,
         },
@@ -198,6 +200,48 @@ export function CreateRoomPage() {
             </small>
           </div>
         )}
+
+        <div className="form-field">
+          <span className="field-label">
+            Privacy &amp; Activity Tracking (locked after creation)
+          </span>
+          <div
+            className="visibility-toggle"
+            role="radiogroup"
+            aria-label="Activity tracking preference"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!trackActivity}
+              className={`ttl-option${!trackActivity ? ' active' : ''}`}
+              onClick={() => setTrackActivity(false)}
+              disabled={submitting}
+            >
+              <strong>Off (No tracking)</strong>
+              <span className="option-sub">
+                Zero per-user activity rows recorded
+              </span>
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={trackActivity}
+              className={`ttl-option${trackActivity ? ' active' : ''}`}
+              onClick={() => setTrackActivity(true)}
+              disabled={submitting}
+            >
+              <strong>On (Audit timeline)</strong>
+              <span className="option-sub">
+                Shows disclosure banner &amp; logs visits, downloads, and edits
+              </span>
+            </button>
+          </div>
+          <small className="field-hint">
+            For visitor privacy integrity, this choice cannot be changed once
+            the room is created.
+          </small>
+        </div>
 
         <div className="form-field">
           <span className="field-label">Invite teammates (optional)</span>
