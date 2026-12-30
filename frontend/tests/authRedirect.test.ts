@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   buildLoginRedirectUrl,
-  getUserInitials,
   sanitizeRedirectPath,
 } from '../src/utils/authRedirect.ts';
+import { getUserInitials } from '../src/utils/userDisplay.ts';
 
 describe('authRedirect', () => {
   describe('sanitizeRedirectPath', () => {

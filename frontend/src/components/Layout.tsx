@@ -5,7 +5,7 @@ import { FolderPage } from '../pages/FolderPage';
 import { SearchPage } from '../pages/SearchPage';
 import { UploadPage } from '../pages/UploadPage';
 import { checkHealth } from '../services/api';
-import { getUserInitials } from '../utils/authRedirect';
+import { getUserInitials } from '../utils/userDisplay';
 import {
   ROUTE_SLOTS,
   extractFolderName,

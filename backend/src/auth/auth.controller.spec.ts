@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { Repository } from 'typeorm';
 import { configureApp } from '../app.setup';
+import { DevOnlyGuard } from '../common/guards/dev-only.guard';
 import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { EnvConfig } from '../config/env.validation';
 import { UserEntity } from '../database/entities/user.entity';
@@ -21,7 +22,7 @@ import {
 const JWT_SECRET = 'auth_controller_test_secret_min_32_chars_12345';
 
 async function createAuthTestApp(
-  nodeEnv: 'development' | 'production',
+  nodeEnv: 'development' | 'production' | 'staging',
   verifier: GoogleTokenVerifier,
 ): Promise<{ app: INestApplication; jwtService: JwtService }> {
   const rows: UserEntity[] = [];
@@ -75,6 +76,7 @@ async function createAuthTestApp(
     controllers: [AuthController, FoldersController],
     providers: [
       AuthService,
+      DevOnlyGuard,
       UserJwtGuard,
       {
         provide: UsersService,
@@ -170,12 +172,32 @@ describe('AuthController & Protected Folder Routes', () => {
         .send({ email: 'alice@sharemai.local' });
       expect(devRes.status).toBe(404);
 
+      // Even invalid/empty payloads must return 404 (guard runs before ValidationPipe)
+      const invalidPayloadDevRes = await request(app.getHttpServer())
+        .post('/api/auth/dev-login')
+        .send({});
+      expect(invalidPayloadDevRes.status).toBe(404);
+
       const googleRes = await request(app.getHttpServer())
         .post('/api/auth/google')
         .send({ credential: 'good-google-id-token' });
       expect(googleRes.status).toBe(200);
       expect(googleRes.body.user.email).toBe('prod@example.com');
       expect(googleRes.body.accessToken).toBeTruthy();
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('returns 404 for /api/auth/dev-login on arbitrary non-dev NODE_ENV values', async () => {
+    const verifier: GoogleTokenVerifier = { verifyIdToken: jest.fn() };
+    const { app } = await createAuthTestApp('staging', verifier);
+
+    try {
+      const res = await request(app.getHttpServer())
+        .post('/api/auth/dev-login')
+        .send({});
+      expect(res.status).toBe(404);
     } finally {
       await app.close();
     }

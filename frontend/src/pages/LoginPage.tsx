@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { SessionCheckingScreen } from '../components/SessionCheckingScreen';
 import { ShareMaiLogo } from '../components/ShareMaiLogo';
 import { WindmillLandscape } from '../components/WindmillLandscape';
 import { useAuth } from '../context/AuthContext';
@@ -65,22 +66,26 @@ export function LoginPage() {
   const redirectParam = new URLSearchParams(location.search).get('redirect');
   const redirectTarget = sanitizeRedirectPath(redirectParam ?? state?.from);
 
-  const handleGoogleCredential = useCallback(
-    async (credential: string) => {
+  const runSignIn = useCallback(
+    async (action: () => Promise<unknown>, fallbackError: string) => {
       setError(null);
       setSubmitting(true);
       try {
-        await signInWithGoogle(credential);
+        await action();
         navigate(redirectTarget, { replace: true });
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Google sign-in failed.',
-        );
+        setError(err instanceof Error ? err.message : fallbackError);
       } finally {
         setSubmitting(false);
       }
     },
-    [navigate, redirectTarget, signInWithGoogle],
+    [navigate, redirectTarget],
+  );
+
+  const handleGoogleCredential = useCallback(
+    (credential: string) =>
+      runSignIn(() => signInWithGoogle(credential), 'Google sign-in failed.'),
+    [runSignIn, signInWithGoogle],
   );
 
   useEffect(() => {
@@ -129,34 +134,18 @@ export function LoginPage() {
   }, [handleGoogleCredential, loading, user]);
 
   if (loading) {
-    return (
-      <div className="app-shell">
-        <WindmillLandscape />
-        <main className="main-content login-main">
-          <section className="card login-card">
-            <p className="card-subtitle">Checking your session...</p>
-          </section>
-        </main>
-      </div>
-    );
+    return <SessionCheckingScreen />;
   }
 
   if (user) {
     return <Navigate to={redirectTarget} replace />;
   }
 
-  const handleDevQuickLogin = async (email: string, displayName?: string) => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      await signInWithDev(email, displayName);
-      navigate(redirectTarget, { replace: true });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Dev login failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const handleDevQuickLogin = (email: string, displayName?: string) =>
+    runSignIn(
+      () => signInWithDev(email, displayName),
+      'Dev login failed.',
+    );
 
   const handleCustomDevSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

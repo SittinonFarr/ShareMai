@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
+import { extractBearerToken } from './bearer-token.util';
 
 export interface FolderJwtPayload {
   folderId: string;
@@ -19,25 +20,13 @@ export interface RequestWithFolderAuth extends Request {
   folderAuth?: FolderJwtPayload;
 }
 
-const BEARER_HEADER_REGEX = /^Bearer\s+(.+)$/i;
-
 @Injectable()
 export class FolderJwtGuard implements CanActivate {
   constructor(private readonly jwtService: JwtService) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<RequestWithFolderAuth>();
-    const authHeader = request.headers?.authorization;
-
-    if (typeof authHeader !== 'string') {
-      throw new UnauthorizedException('Missing Authorization header');
-    }
-
-    const match = BEARER_HEADER_REGEX.exec(authHeader.trim());
-    const token = match?.[1]?.trim();
-    if (!token) {
-      throw new UnauthorizedException('Malformed Authorization header');
-    }
+    const token = extractBearerToken(request.headers?.authorization);
 
     let payload: FolderJwtPayload & { purpose?: unknown };
     try {

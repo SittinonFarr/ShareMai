@@ -48,7 +48,7 @@ export class GoogleAuthLibraryTokenVerifier implements GoogleTokenVerifier {
       !payload ||
       !payload.sub ||
       !payload.email ||
-      payload.email_verified === false
+      payload.email_verified !== true
     ) {
       throw new UnauthorizedException(
         'Google ID token missing verified identity claims',

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { isDevLoginAllowed } from '../common/guards/dev-only.guard';
 import { USER_SESSION_PURPOSE } from '../common/guards/user-jwt.guard';
 import { EnvConfig } from '../config/env.validation';
 import { UserEntity } from '../database/entities/user.entity';
@@ -63,7 +64,7 @@ export class AuthService {
     displayName?: string,
   ): Promise<AuthSessionResponse> {
     const nodeEnv = this.configService.get('NODE_ENV', { infer: true });
-    if (nodeEnv === 'production') {
+    if (!isDevLoginAllowed(nodeEnv)) {
       throw new NotFoundException();
     }
 

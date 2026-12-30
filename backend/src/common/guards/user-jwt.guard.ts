@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Request } from 'express';
+import { extractBearerToken } from './bearer-token.util';
 
 export const USER_SESSION_PURPOSE = 'user-session';
 
@@ -28,25 +29,16 @@ export interface RequestWithUserAuth extends Request {
   user?: AuthenticatedUser;
 }
 
-const BEARER_HEADER_REGEX = /^Bearer\s+(.+)$/i;
-
 @Injectable()
 export class UserJwtGuard implements CanActivate {
   constructor(private readonly jwtService: JwtService) {}
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<RequestWithUserAuth>();
-    const authHeader = request.headers?.authorization;
-
-    if (typeof authHeader !== 'string') {
-      throw new UnauthorizedException('Authentication required');
-    }
-
-    const match = BEARER_HEADER_REGEX.exec(authHeader.trim());
-    const token = match?.[1]?.trim();
-    if (!token) {
-      throw new UnauthorizedException('Malformed Authorization header');
-    }
+    const token = extractBearerToken(
+      request.headers?.authorization,
+      'Authentication required',
+    );
 
     let payload: Partial<UserJwtPayload>;
     try {

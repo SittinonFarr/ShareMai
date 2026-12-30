@@ -7,7 +7,7 @@ import {
   useLocation,
 } from 'react-router-dom';
 import { Layout } from './components/Layout';
-import { WindmillLandscape } from './components/WindmillLandscape';
+import { SessionCheckingScreen } from './components/SessionCheckingScreen';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { buildLoginRedirectUrl } from './utils/authRedirect';
@@ -17,16 +17,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (loading) {
-    return (
-      <div className="app-shell">
-        <WindmillLandscape />
-        <main className="main-content login-main">
-          <section className="card login-card">
-            <p className="card-subtitle">Checking your session...</p>
-          </section>
-        </main>
-      </div>
-    );
+    return <SessionCheckingScreen />;
   }
 
   if (!user) {

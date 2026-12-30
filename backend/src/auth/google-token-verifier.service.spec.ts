@@ -72,7 +72,7 @@ describe('GoogleAuthLibraryTokenVerifier', () => {
     );
   });
 
-  it('rejects tokens whose email is not verified with 401', async () => {
+  it('rejects tokens whose email is not verified or omits email_verified with 401', async () => {
     jest
       .spyOn(OAuth2Client.prototype, 'verifyIdToken')
       .mockImplementation((async () => ({
@@ -88,6 +88,19 @@ describe('GoogleAuthLibraryTokenVerifier', () => {
     );
 
     await expect(verifier.verifyIdToken('unverified-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+
+    jest
+      .spyOn(OAuth2Client.prototype, 'verifyIdToken')
+      .mockImplementation((async () => ({
+        getPayload: () => ({
+          sub: '10889900',
+          email: 'missing-flag@example.com',
+        }),
+      })) as unknown as OAuth2Client['verifyIdToken']);
+
+    await expect(verifier.verifyIdToken('missing-verified-flag')).rejects.toThrow(
       UnauthorizedException,
     );
   });

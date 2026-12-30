@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { DevOnlyGuard } from '../common/guards/dev-only.guard';
 import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { StorageModule } from '../storage/storage.module';
 import { UsersModule } from '../users/users.module';
@@ -14,6 +15,7 @@ import {
   controllers: [AuthController],
   providers: [
     AuthService,
+    DevOnlyGuard,
     UserJwtGuard,
     {
       provide: GOOGLE_TOKEN_VERIFIER,

@@ -12,6 +12,7 @@ import {
   RequestWithUserAuth,
   UserJwtGuard,
 } from '../common/guards/user-jwt.guard';
+import { DevOnlyGuard } from '../common/guards/dev-only.guard';
 import { UserProfile } from '../users/users.service';
 import { AuthService, AuthSessionResponse } from './auth.service';
 import { DevLoginDto } from './dto/dev-login.dto';
@@ -32,6 +33,7 @@ export class AuthController {
 
   @Post('dev-login')
   @HttpCode(200)
+  @UseGuards(DevOnlyGuard)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async devLogin(@Body() dto: DevLoginDto): Promise<AuthSessionResponse> {
     return this.authService.devLogin(dto.email, dto.displayName);

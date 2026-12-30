@@ -53,64 +53,62 @@ export class UsersService {
     return this.usersRepository.findOne({ where: { id } });
   }
 
-  async findByEmail(email: string): Promise<UserEntity | null> {
-    return this.usersRepository.findOne({
-      where: { email: email.trim().toLowerCase() },
-    });
-  }
-
   async upsertUser(input: UpsertUserInput): Promise<UserEntity> {
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const normalizedSub = input.googleSub.trim();
-    const normalizedName = (
-      input.displayName.trim() || normalizedEmail.split('@')[0] || 'User'
-    ).slice(0, 150);
-    const normalizedAvatar = input.avatarUrl?.trim() || null;
+    const normalized: UpsertUserInput = {
+      googleSub: input.googleSub.trim(),
+      email: input.email.trim().toLowerCase(),
+      displayName: (
+        input.displayName.trim() ||
+        input.email.trim().toLowerCase().split('@')[0] ||
+        'User'
+      ).slice(0, 150),
+      avatarUrl: input.avatarUrl?.trim() || null,
+    };
 
-    const existing =
-      (await this.usersRepository.findOne({
-        where: { googleSub: normalizedSub },
-      })) ??
-      (await this.usersRepository.findOne({
-        where: { email: normalizedEmail },
-      }));
-
+    const existing = await this.findBySubOrEmail(
+      normalized.googleSub,
+      normalized.email,
+    );
     if (existing) {
-      existing.googleSub = normalizedSub;
-      existing.email = normalizedEmail;
-      existing.displayName = normalizedName;
-      existing.avatarUrl = normalizedAvatar;
-      return this.usersRepository.save(existing);
+      return this.applyProfileAndSave(existing, normalized);
     }
 
-    const created = this.usersRepository.create({
-      googleSub: normalizedSub,
-      email: normalizedEmail,
-      displayName: normalizedName,
-      avatarUrl: normalizedAvatar,
-    });
-
+    const created = this.usersRepository.create(normalized);
     try {
       return await this.usersRepository.save(created);
     } catch (err) {
       if (!isUniqueViolation(err)) {
         throw err;
       }
-      const raced =
-        (await this.usersRepository.findOne({
-          where: { googleSub: normalizedSub },
-        })) ??
-        (await this.usersRepository.findOne({
-          where: { email: normalizedEmail },
-        }));
+      const raced = await this.findBySubOrEmail(
+        normalized.googleSub,
+        normalized.email,
+      );
       if (!raced) {
         throw err;
       }
-      raced.googleSub = normalizedSub;
-      raced.email = normalizedEmail;
-      raced.displayName = normalizedName;
-      raced.avatarUrl = normalizedAvatar;
-      return this.usersRepository.save(raced);
+      return this.applyProfileAndSave(raced, normalized);
     }
+  }
+
+  private async findBySubOrEmail(
+    googleSub: string,
+    email: string,
+  ): Promise<UserEntity | null> {
+    return (
+      (await this.usersRepository.findOne({ where: { googleSub } })) ??
+      (await this.usersRepository.findOne({ where: { email } }))
+    );
+  }
+
+  private applyProfileAndSave(
+    entity: UserEntity,
+    profile: UpsertUserInput,
+  ): Promise<UserEntity> {
+    entity.googleSub = profile.googleSub;
+    entity.email = profile.email;
+    entity.displayName = profile.displayName;
+    entity.avatarUrl = profile.avatarUrl;
+    return this.usersRepository.save(entity);
   }
 }
