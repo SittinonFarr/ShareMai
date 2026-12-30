@@ -51,3 +51,11 @@ export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 export const DEFAULT_ACTIVITY_LIMIT = 100;
 export const MAX_ACTIVITY_LIMIT = 200;
 export const DEFAULT_NOTIFICATION_LIMIT = 50;
+export const DEFAULT_TRASH_RETENTION_MINUTES = 5;
+
+export const FILE_SCAN_STATUSES = [
+  'SCANNING',
+  'VERIFIED',
+  'QUARANTINED',
+] as const;
+export type FileScanStatus = (typeof FILE_SCAN_STATUSES)[number];

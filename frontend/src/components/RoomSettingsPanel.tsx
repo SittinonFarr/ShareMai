@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { updateRoomSettings } from '../services/api';
+import { deleteRoom, updateRoomSettings } from '../services/api';
 
 interface RoomSettingsPanelProps {
   roomName: string;
@@ -7,6 +7,7 @@ interface RoomSettingsPanelProps {
   initialSearchable: boolean;
   trackActivity: boolean;
   onUpdated: () => Promise<void> | void;
+  onDeleted: () => void;
 }
 
 export function RoomSettingsPanel({
@@ -15,11 +16,15 @@ export function RoomSettingsPanel({
   initialSearchable,
   trackActivity,
   onUpdated,
+  onDeleted,
 }: RoomSettingsPanelProps) {
   const [description, setDescription] = useState(initialDescription);
   const [isSearchable, setIsSearchable] = useState(initialSearchable);
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [deletingMode, setDeletingMode] = useState<'trash' | 'permanent' | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -67,6 +72,30 @@ export function RoomSettingsPanel({
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDeleteRoom = async (permanent: boolean) => {
+    const confirmed = window.confirm(
+      permanent
+        ? `Permanently delete room "${roomName}" and all of its files right now? This cannot be undone.`
+        : `Move room "${roomName}" to Trash? It will be hidden immediately and can be restored from Dashboard → Trash before permanent purge.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setDeletingMode(permanent ? 'permanent' : 'trash');
+    setError(null);
+    setNotice(null);
+    try {
+      await deleteRoom(roomName, { permanent });
+      onDeleted();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to delete room.',
+      );
+      setDeletingMode(null);
     }
   };
 
@@ -169,12 +198,44 @@ export function RoomSettingsPanel({
           <button
             type="submit"
             className="btn-primary btn-compact"
-            disabled={saving}
+            disabled={saving || deletingMode !== null}
           >
             {saving ? 'Saving...' : 'Save settings'}
           </button>
         </div>
       </form>
+
+      <div className="danger-zone-box">
+        <div>
+          <strong className="danger-zone-title">Trash &amp; Deletion</strong>
+          <p className="danger-zone-text">
+            Move this room to Trash for recoverable deletion, or permanently
+            purge all stored files and free the room name immediately.
+          </p>
+        </div>
+        <div className="danger-zone-actions">
+          <button
+            type="button"
+            className="btn-secondary btn-compact danger-outline"
+            disabled={saving || deletingMode !== null}
+            onClick={() => void handleDeleteRoom(false)}
+          >
+            {deletingMode === 'trash'
+              ? 'Moving to Trash...'
+              : 'Move Room to Trash'}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary btn-compact danger-solid"
+            disabled={saving || deletingMode !== null}
+            onClick={() => void handleDeleteRoom(true)}
+          >
+            {deletingMode === 'permanent'
+              ? 'Deleting...'
+              : 'Delete Permanently Now'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

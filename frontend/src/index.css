@@ -2026,6 +2026,170 @@ code.summary-value {
   color: var(--ink-soft);
 }
 
+/* Dashboard Tabs & Trash Management */
+.dashboard-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: 1.15rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.55rem;
+}
+
+.dashboard-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 0.9rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease;
+}
+
+.dashboard-tab:hover {
+  background-color: var(--surface-subtle);
+  color: var(--ink);
+}
+
+.dashboard-tab.active {
+  background-color: var(--accent-soft);
+  color: var(--accent-hover);
+  border-color: var(--info-border);
+}
+
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: var(--danger);
+  color: #ffffff;
+}
+
+.trash-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.trash-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.85rem;
+  background-color: var(--surface-strong);
+  border: 1px solid var(--border);
+}
+
+.trash-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.trash-item-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.trash-item-name {
+  font-size: 0.95rem;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.trash-countdown {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  background-color: rgba(254, 243, 199, 0.92);
+  color: #854d0e;
+  border: 1px solid rgba(217, 152, 42, 0.55);
+}
+
+.trash-countdown.is-expired {
+  background-color: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-border);
+}
+
+.trash-item-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.danger-zone-box {
+  margin-top: 0.75rem;
+  padding: 0.95rem 1.05rem;
+  border-radius: 0.85rem;
+  background-color: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.danger-zone-title {
+  display: block;
+  font-size: 0.9rem;
+  color: var(--danger);
+}
+
+.danger-zone-text {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  color: #7a1c28;
+}
+
+.danger-zone-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.danger-solid {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.danger-solid:hover:not(:disabled) {
+  background-color: #931b29;
+  border-color: #931b29;
+}
+
 @media (max-width: 600px) {
   .visibility-toggle,
   .file-edit-inputs {

@@ -12,6 +12,8 @@ import { computePasswordVersion } from '../room-file.util';
 import { FolderMemberEntity } from '../../database/entities/folder-member.entity';
 import { FolderEntity } from '../../database/entities/folder.entity';
 import {
+  ALLOW_TRASHED_ROOM_KEY,
+  REQUIRED_ROOM_ROLES_KEY,
   RequestWithRoomAccess,
   RoomAccessGuard,
 } from './room-access.guard';
@@ -28,8 +30,13 @@ describe('RoomAccessGuard', () => {
     folderName?: string;
     roomToken?: string;
     requiredRoles?: RoomRole[];
+    allowTrashedRoom?: boolean;
   }) {
-    reflector.getAllAndOverride.mockReturnValue(options.requiredRoles);
+    reflector.getAllAndOverride.mockImplementation((key: string) => {
+      if (key === REQUIRED_ROOM_ROLES_KEY) return options.requiredRoles;
+      if (key === ALLOW_TRASHED_ROOM_KEY) return options.allowTrashedRoom;
+      return undefined;
+    });
     const request: Partial<RequestWithRoomAccess> = {
       user: options.user,
       params: options.folderName ? { name: options.folderName } : {},
@@ -303,6 +310,32 @@ describe('RoomAccessGuard', () => {
         ForbiddenException,
       );
     }
+  });
+
+  it('returns 404 for trashed rooms unless @AllowTrashedRoom() is enabled', async () => {
+    folderRepo.findOne.mockResolvedValue({
+      id: 'f1',
+      name: 'trashed_room',
+      ownerId: 'u1',
+      isSearchable: false,
+      deletedAt: new Date(),
+    });
+
+    const normalCtx = makeContext({
+      user: { userId: 'u1', email: 'alice@sharemai.local' },
+      folderName: 'trashed_room',
+    });
+    await expect(guard.canActivate(normalCtx.context)).rejects.toThrow(
+      NotFoundException,
+    );
+
+    const restoreCtx = makeContext({
+      user: { userId: 'u1', email: 'alice@sharemai.local' },
+      folderName: 'trashed_room',
+      requiredRoles: ['OWNER'],
+      allowTrashedRoom: true,
+    });
+    await expect(guard.canActivate(restoreCtx.context)).resolves.toBe(true);
   });
 
   it('emits structured ACCESS_DENIED JSON logs on cross-room token failures', async () => {

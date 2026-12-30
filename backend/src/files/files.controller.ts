@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -32,11 +33,14 @@ import {
 } from '../common/guards/room-access.guard';
 import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { extractClientIp } from '../common/request-ip.util';
+import { isPermanentDeleteFlag } from '../common/room-file.util';
 import { RoomFileItem } from '../folders/folders.service';
 import { UpdateFileDto } from './dto/update-file.dto';
 import {
+  DeleteFileResult,
   DownloadUrlResult,
   FilesService,
+  RestoreFileResult,
   UploadRoomFilesResult,
 } from './files.service';
 
@@ -86,6 +90,48 @@ export class FilesController {
       req.user!,
       fileId,
       dto,
+      extractClientIp(req),
+    );
+  }
+
+  @Delete('folders/:name/files/:fileId')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @RequireRoomRoles('OWNER', 'EDITOR')
+  async deleteFile(
+    @Param(
+      'fileId',
+      new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
+    )
+    fileId: string,
+    @Query('permanent') permanent: string | undefined,
+    @Req() req: RequestWithRoomAccess,
+  ): Promise<DeleteFileResult> {
+    return this.filesService.deleteFile(
+      toTrackableFolderRef(req.roomAccess!.folder),
+      req.user!,
+      req.roomAccess!.role,
+      fileId,
+      isPermanentDeleteFlag(permanent),
+      extractClientIp(req),
+    );
+  }
+
+  @Post('folders/:name/files/:fileId/restore')
+  @HttpCode(200)
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @RequireRoomRoles('OWNER')
+  async restoreFile(
+    @Param(
+      'fileId',
+      new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
+    )
+    fileId: string,
+    @Req() req: RequestWithRoomAccess,
+  ): Promise<RestoreFileResult> {
+    return this.filesService.restoreFile(
+      toTrackableFolderRef(req.roomAccess!.folder),
+      req.user!,
+      fileId,
       extractClientIp(req),
     );
   }

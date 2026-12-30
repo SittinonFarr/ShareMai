@@ -45,6 +45,7 @@ services:
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000}
       ENABLE_LOCAL_CRON: "true"
+      TRASH_RETENTION_MINUTES: ${TRASH_RETENTION_MINUTES:-5}
     volumes:
       - ./backend/src:/app/src
       - local_storage:/app/storage

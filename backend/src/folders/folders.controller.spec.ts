@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -87,6 +88,10 @@ describe('FoldersController (trackActivity immutability & Owner-only Activity Lo
           },
         },
         { provide: ActivitiesService, useValue: activitiesService },
+        {
+          provide: ConfigService,
+          useValue: { get: () => 5 },
+        },
         {
           provide: NotificationsService,
           useValue: {

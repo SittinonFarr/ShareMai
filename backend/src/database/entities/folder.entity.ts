@@ -41,6 +41,13 @@ export class FolderEntity {
   @Column({ name: 'track_activity', type: 'boolean', default: false })
   trackActivity: boolean;
 
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt: Date | null;
+
+  @Index('idx_folders_purge_after')
+  @Column({ name: 'purge_after', type: 'timestamptz', nullable: true })
+  purgeAfter: Date | null;
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;
 

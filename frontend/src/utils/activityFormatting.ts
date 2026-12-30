@@ -73,6 +73,22 @@ export function formatActivityDetail(
         typeof metadata.fileName === 'string' ? metadata.fileName : '';
       return fileName || 'File action';
     }
+    case 'FILE_DELETED': {
+      const fileName =
+        typeof metadata.fileName === 'string' ? metadata.fileName : '';
+      return fileName ? `Moved "${fileName}" to Trash` : 'Moved file to Trash';
+    }
+    case 'FILE_RESTORED': {
+      const fileName =
+        typeof metadata.fileName === 'string' ? metadata.fileName : '';
+      return fileName
+        ? `Restored "${fileName}" from Trash`
+        : 'Restored file from Trash';
+    }
+    case 'ROOM_TRASHED':
+      return 'Moved room to Trash';
+    case 'ROOM_RESTORED':
+      return 'Restored room from Trash';
     case 'FILE_UPDATED': {
       const prev =
         typeof metadata.previousName === 'string' ? metadata.previousName : '';

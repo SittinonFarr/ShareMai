@@ -66,6 +66,7 @@ const OWNER_NOTIFY_ACTIONS = new Set<ActivityAction>([
   'MEMBER_LEFT',
   'FILE_UPLOADED',
   'FILE_UPDATED',
+  'FILE_DELETED',
   'FILE_DOWNLOADED',
   'FILE_PREVIEWED',
 ]);
@@ -117,6 +118,13 @@ function describeActivityForOwner(
         message: fileName
           ? `${actorEmail} updated "${fileName}".`
           : `${actorEmail} updated a file.`,
+      };
+    case 'FILE_DELETED':
+      return {
+        title: `File moved to Trash in ${folderName}`,
+        message: fileName
+          ? `${actorEmail} moved "${fileName}" to Trash.`
+          : `${actorEmail} moved a file to Trash.`,
       };
     case 'FILE_DOWNLOADED':
       return {

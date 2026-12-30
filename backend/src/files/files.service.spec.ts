@@ -46,6 +46,7 @@ describe('FilesService', () => {
   let fileRepo: {
     findOne: jest.Mock;
     save: jest.Mock;
+    delete: jest.Mock;
   };
   let userRepo: {
     findOne: jest.Mock;
@@ -63,6 +64,7 @@ describe('FilesService', () => {
       get: (key: keyof EnvConfig) => {
         if (key === 'STORAGE_DRIVER') return driver;
         if (key === 'LOCAL_STORAGE_DIR') return storageDir;
+        if (key === 'TRASH_RETENTION_MINUTES') return 5;
         return undefined;
       },
     } as unknown as ConfigService<EnvConfig, true>;
@@ -104,6 +106,7 @@ describe('FilesService', () => {
     fileRepo = {
       findOne: jest.fn(),
       save: jest.fn(async (entity) => entity),
+      delete: jest.fn().mockResolvedValue({ affected: 1 }),
     };
     userRepo = {
       findOne: jest.fn().mockResolvedValue({
@@ -325,6 +328,79 @@ describe('FilesService', () => {
           metadata: { fileName: 'report.pdf', sizeBytes: 2048 },
         }),
       );
+    });
+
+    it('blocks EDITOR from permanent file delete (403) while allowing soft-delete, and purges storage before DB for OWNER', async () => {
+      const service = makeService('local');
+      const trackedRoom = {
+        id: 'f1',
+        name: 'audited_room',
+        ownerId: 'u-owner',
+        ownerEmail: 'alice@sharemai.local',
+        trackActivity: true,
+      };
+      const editor = { userId: 'u-editor', email: 'bob@sharemai.local' };
+
+      await expect(
+        service.deleteFile(trackedRoom, editor, 'EDITOR', 'file-1', true),
+      ).rejects.toThrow(ForbiddenException);
+
+      fileRepo.findOne.mockResolvedValueOnce({
+        id: 'file-1',
+        folderId: 'f1',
+        originalName: 'notes.txt',
+        storageKey: 'rooms/f1/notes.txt',
+        previewKey: 'previews/f1/file-1.webp',
+        sizeBytes: 100,
+        deletedAt: null,
+        purgeAfter: null,
+      });
+
+      const softRes = await service.deleteFile(
+        trackedRoom,
+        editor,
+        'EDITOR',
+        'file-1',
+        false,
+      );
+      expect(softRes.permanent).toBe(false);
+      expect(storageProvider.deleteObjects).not.toHaveBeenCalled();
+
+      // OWNER permanent delete removes storage + preview BEFORE DB row
+      const order: string[] = [];
+      fileRepo.findOne.mockResolvedValueOnce({
+        id: 'file-1',
+        folderId: 'f1',
+        originalName: 'notes.txt',
+        storageKey: 'rooms/f1/notes.txt',
+        previewKey: 'previews/f1/file-1.webp',
+        deletedAt: new Date(),
+      });
+      storageProvider.deleteObjects.mockImplementationOnce(async (keys) => {
+        order.push(`storage:${keys.join(',')}`);
+      });
+      fileRepo.delete.mockImplementationOnce(async () => {
+        order.push('db:file');
+        return { affected: 1 };
+      });
+
+      const permRes = await service.deleteFile(
+        trackedRoom,
+        actor,
+        'OWNER',
+        'file-1',
+        true,
+      );
+      expect(permRes).toEqual({
+        deleted: true,
+        permanent: true,
+        id: 'file-1',
+        originalName: 'notes.txt',
+      });
+      expect(order).toEqual([
+        'storage:rooms/f1/notes.txt,previews/f1/file-1.webp',
+        'db:file',
+      ]);
     });
   });
 

@@ -31,12 +31,23 @@ describe('validateEnv', () => {
     expect(config.ENABLE_LOCAL_CRON).toBe(true);
   });
 
-  it('defaults PORT to 3000 and ENABLE_LOCAL_CRON to false when omitted', () => {
+  it('defaults PORT to 3000, ENABLE_LOCAL_CRON to false, and TRASH_RETENTION_MINUTES to 5 when omitted', () => {
     const { PORT, ENABLE_LOCAL_CRON, ...rest } = baseLocalEnv;
     const config = validateEnv(rest);
 
     expect(config.PORT).toBe(3000);
     expect(config.ENABLE_LOCAL_CRON).toBe(false);
+    expect(config.TRASH_RETENTION_MINUTES).toBe(5);
+
+    const custom = validateEnv({
+      ...baseLocalEnv,
+      TRASH_RETENTION_MINUTES: '15',
+    });
+    expect(custom.TRASH_RETENTION_MINUTES).toBe(15);
+
+    expect(() =>
+      validateEnv({ ...baseLocalEnv, TRASH_RETENTION_MINUTES: '0' }),
+    ).toThrow(/TRASH_RETENTION_MINUTES/);
   });
 
   it.each([

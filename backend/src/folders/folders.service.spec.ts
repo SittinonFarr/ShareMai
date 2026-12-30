@@ -1,9 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { DataSource, Repository } from 'typeorm';
@@ -14,6 +16,7 @@ import {
 } from '../common/constants';
 import { RoomAccessContext } from '../common/guards/room-access.guard';
 import { AuthenticatedUser } from '../common/guards/user-jwt.guard';
+import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
@@ -138,6 +141,11 @@ describe('FoldersService', () => {
       ),
     };
 
+    const configService = {
+      get: (key: keyof EnvConfig) =>
+        key === 'TRASH_RETENTION_MINUTES' ? 5 : undefined,
+    } as unknown as ConfigService<EnvConfig, true>;
+
     service = new FoldersService(
       dataSource as unknown as DataSource,
       folderRepo as unknown as Repository<FolderEntity>,
@@ -149,6 +157,7 @@ describe('FoldersService', () => {
       jwtService,
       activitiesService as unknown as ActivitiesService,
       notificationsService as unknown as NotificationsService,
+      configService,
     );
   });
 
@@ -462,6 +471,8 @@ describe('FoldersService', () => {
           isSearchable: false,
           passwordHash: null,
           trackActivity: false,
+          deletedAt: null,
+          purgeAfter: null,
           createdAt: new Date(),
           updatedAt: new Date(),
           files: [],
@@ -633,6 +644,75 @@ describe('FoldersService', () => {
       await expect(
         service.removeMember(access, ownerUser, 'missing-id'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('soft-deletes rooms to Trash, restores before purgeAfter, rejects restore after expiry, and purges storage before DB on permanent delete', async () => {
+      const access = makeOwnerAccess({ trackActivity: true });
+      memberRepo.find.mockResolvedValueOnce([{ email: 'bob@sharemai.local' }]);
+
+      const trashed = await service.deleteRoom(
+        access,
+        ownerUser,
+        false,
+        '203.0.113.5',
+      );
+      expect(trashed.permanent).toBe(false);
+      expect(access.folder.deletedAt).toBeInstanceOf(Date);
+      expect(access.folder.purgeAfter).toBeInstanceOf(Date);
+      expect(storageProvider.deleteObjects).not.toHaveBeenCalled();
+      expect(notificationsService.createManyNotifications).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({
+            recipientEmail: 'bob@sharemai.local',
+            type: 'ROOM_TRASHED',
+          }),
+        ]),
+      );
+
+      // Restoring before purgeAfter succeeds
+      const restored = await service.restoreRoom(access, ownerUser);
+      expect(restored).toEqual({ restored: true, id: 'f1', name: 'demo_room' });
+      expect(access.folder.deletedAt).toBeNull();
+      expect(access.folder.purgeAfter).toBeNull();
+
+      // Restoring past purgeAfter throws 410 Gone
+      const expiredAccess = makeOwnerAccess({
+        deletedAt: new Date(Date.now() - 600_000),
+        purgeAfter: new Date(Date.now() - 1_000),
+      });
+      await expect(
+        service.restoreRoom(expiredAccess, ownerUser),
+      ).rejects.toThrow(GoneException);
+
+      // Permanent delete removes originals + previews BEFORE DB delete
+      const order: string[] = [];
+      fileRepo.find.mockResolvedValueOnce([
+        {
+          id: 'file-1',
+          storageKey: 'rooms/f1/a.png',
+          previewKey: 'previews/f1/file-1.webp',
+        },
+      ]);
+      storageProvider.deleteObjects.mockImplementationOnce(async (keys) => {
+        order.push(`storage:${keys.join(',')}`);
+      });
+      folderRepo.delete.mockImplementationOnce(async () => {
+        order.push('db:folder');
+        return { affected: 1 };
+      });
+
+      const purged = await service.deleteRoom(expiredAccess, ownerUser, true);
+      expect(purged).toEqual({
+        deleted: true,
+        permanent: true,
+        id: 'f1',
+        name: 'demo_room',
+        deletedFiles: 1,
+      });
+      expect(order).toEqual([
+        'storage:rooms/f1/a.png,previews/f1/file-1.webp',
+        'db:folder',
+      ]);
     });
   });
 });

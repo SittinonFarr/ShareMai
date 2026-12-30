@@ -101,3 +101,31 @@ export async function rollbackUploadedKeys(
     // Preserve original failure after best-effort rollback
   }
 }
+
+export function collectFileStorageKeys(
+  files: ReadonlyArray<{
+    storageKey?: string | null;
+    previewKey?: string | null;
+  }>,
+): string[] {
+  const keys = new Set<string>();
+  for (const file of files) {
+    const storageKey = file.storageKey?.trim();
+    if (storageKey) {
+      keys.add(storageKey);
+    }
+    const previewKey = file.previewKey?.trim();
+    if (previewKey) {
+      keys.add(previewKey);
+    }
+  }
+  return Array.from(keys);
+}
+
+export function computePurgeAfter(now: Date, retentionMinutes: number): Date {
+  return new Date(now.getTime() + retentionMinutes * 60_000);
+}
+
+export function isPermanentDeleteFlag(value: string | undefined): boolean {
+  return typeof value === 'string' && value.trim().toLowerCase() === 'true';
+}

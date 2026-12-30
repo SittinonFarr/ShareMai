@@ -8,6 +8,7 @@ import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
 import { StorageUsageBar } from '../components/StorageUsageBar';
 import {
   ApiError,
+  deleteRoomFile,
   getFileDownloadUrl,
   getRoomDetails,
   updateRoomFile,
@@ -52,7 +53,11 @@ export function RoomPage({
   const [editFileName, setEditFileName] = useState('');
   const [editFileDesc, setEditFileDesc] = useState('');
   const [savingFile, setSavingFile] = useState(false);
+  const [deletingFileIds, setDeletingFileIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [fileActionError, setFileActionError] = useState<string | null>(null);
+  const [fileActionNotice, setFileActionNotice] = useState<string | null>(null);
 
   // Download state (all roles)
   const [downloadingFileIds, setDownloadingFileIds] = useState<Set<string>>(
@@ -229,6 +234,32 @@ export function RoomPage({
       );
     } finally {
       setSavingFile(false);
+    }
+  };
+
+  const handleTrashFile = async (file: RoomFileItem) => {
+    if (!room) {
+      return;
+    }
+    setDeletingFileIds((prev) => new Set(prev).add(file.id));
+    setFileActionError(null);
+    setFileActionNotice(null);
+    try {
+      await deleteRoomFile(room.name, file.id);
+      setFileActionNotice(
+        `Moved "${file.originalName}" to Trash. The room Owner can restore or permanently purge it from Dashboard → Trash.`,
+      );
+      await loadRoom(true);
+    } catch (err) {
+      setFileActionError(
+        err instanceof Error ? err.message : 'Failed to move file to Trash.',
+      );
+    } finally {
+      setDeletingFileIds((prev) => {
+        const next = new Set(prev);
+        next.delete(file.id);
+        return next;
+      });
     }
   };
 
@@ -437,6 +468,11 @@ export function RoomPage({
             {fileActionError}
           </div>
         )}
+        {fileActionNotice && (
+          <div className="alert info" role="status">
+            {fileActionNotice}
+          </div>
+        )}
 
         {room.files.length === 0 ? (
           <div className="empty-state">
@@ -513,13 +549,25 @@ export function RoomPage({
                       </div>
                       <div className="file-item-actions">
                         {canEditFiles && (
-                          <button
-                            type="button"
-                            className="btn-secondary btn-compact"
-                            onClick={() => startEditFile(file)}
-                          >
-                            Edit
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact"
+                              onClick={() => startEditFile(file)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact danger-outline"
+                              disabled={deletingFileIds.has(file.id)}
+                              onClick={() => void handleTrashFile(file)}
+                            >
+                              {deletingFileIds.has(file.id)
+                                ? 'Moving...'
+                                : 'Move to Trash'}
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
@@ -570,6 +618,10 @@ export function RoomPage({
           initialSearchable={room.isSearchable}
           trackActivity={room.trackActivity}
           onUpdated={() => loadRoom(true)}
+          onDeleted={() => {
+            clearFolderToken(room.name);
+            navigate('/', { replace: true });
+          }}
         />
       )}
 

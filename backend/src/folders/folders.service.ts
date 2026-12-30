@@ -2,18 +2,20 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcryptjs';
 import { isEmail } from 'class-validator';
 import { randomUUID } from 'node:crypto';
-import { DataSource, In, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Not, Repository } from 'typeorm';
 import {
   ActivitiesService,
   FolderActivitiesResult,
@@ -21,6 +23,7 @@ import {
 } from '../activities/activities.service';
 import {
   BCRYPT_COST,
+  DEFAULT_TRASH_RETENTION_MINUTES,
   MAX_ACTIVE_FILES_PER_ROOM,
   MAX_ROOM_STORAGE_BYTES,
   MEMBER_ROLES,
@@ -37,7 +40,9 @@ import {
 import { AuthenticatedUser } from '../common/guards/user-jwt.guard';
 import {
   RoomFileItem,
+  collectFileStorageKeys,
   computePasswordVersion,
+  computePurgeAfter,
   rollbackUploadedKeys,
   toRoomFileItem,
   uploadRoomFileBatch,
@@ -47,6 +52,7 @@ import {
   assertRoomQuota,
   validateUploadFiles,
 } from '../common/storage-quota.util';
+import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
@@ -83,9 +89,62 @@ export interface DashboardRoomSummary {
   updatedAt: string;
 }
 
+export interface TrashedRoomSummary {
+  id: string;
+  name: string;
+  description: string;
+  isSearchable: boolean;
+  trackActivity: boolean;
+  fileCount: number;
+  usedStorageBytes: number;
+  deletedAt: string;
+  purgeAfter: string;
+}
+
+export interface TrashedFileSummary {
+  id: string;
+  folderId: string;
+  folderName: string;
+  originalName: string;
+  description: string;
+  mimeType: string;
+  sizeBytes: number;
+  deletedAt: string;
+  purgeAfter: string;
+}
+
+export interface DashboardTrashSummary {
+  rooms: TrashedRoomSummary[];
+  files: TrashedFileSummary[];
+}
+
 export interface DashboardRoomsResult {
   owned: DashboardRoomSummary[];
   sharedWithMe: DashboardRoomSummary[];
+  trashed: DashboardTrashSummary;
+}
+
+export type DeleteRoomResult =
+  | {
+      deleted: true;
+      permanent: false;
+      id: string;
+      name: string;
+      deletedAt: string;
+      purgeAfter: string;
+    }
+  | {
+      deleted: true;
+      permanent: true;
+      id: string;
+      name: string;
+      deletedFiles: number;
+    };
+
+export interface RestoreRoomResult {
+  restored: true;
+  id: string;
+  name: string;
 }
 
 export interface CreateFolderResult {
@@ -282,34 +341,58 @@ export class FoldersService {
     private readonly jwtService: JwtService,
     private readonly activitiesService: ActivitiesService,
     private readonly notificationsService: NotificationsService,
+    private readonly configService: ConfigService<EnvConfig, true>,
   ) {}
+
+  private getTrashRetentionMinutes(): number {
+    return (
+      this.configService.get('TRASH_RETENTION_MINUTES', { infer: true }) ??
+      DEFAULT_TRASH_RETENTION_MINUTES
+    );
+  }
 
   async listDashboardRooms(
     user: AuthenticatedUser,
   ): Promise<DashboardRoomsResult> {
     const normalizedEmail = user.email.trim().toLowerCase();
 
-    const ownedFolders = await this.folderRepository.find({
-      where: { ownerId: user.userId },
-      relations: { owner: true },
-      order: { createdAt: 'DESC' },
-    });
-
-    const memberships = await this.folderMemberRepository
-      .createQueryBuilder('member')
-      .innerJoinAndSelect('member.folder', 'folder')
-      .innerJoinAndSelect('folder.owner', 'owner')
-      .where('(member.userId = :userId OR member.email = :email)', {
-        userId: user.userId,
-        email: normalizedEmail,
-      })
-      .andWhere('folder.ownerId != :userId', { userId: user.userId })
-      .orderBy('member.createdAt', 'DESC')
-      .getMany();
+    const [ownedFolders, trashedFolders, memberships, trashedFiles] =
+      await Promise.all([
+        this.folderRepository.find({
+          where: { ownerId: user.userId, deletedAt: IsNull() },
+          relations: { owner: true },
+          order: { createdAt: 'DESC' },
+        }),
+        this.folderRepository.find({
+          where: { ownerId: user.userId, deletedAt: Not(IsNull()) },
+          order: { deletedAt: 'DESC' },
+        }),
+        this.folderMemberRepository
+          .createQueryBuilder('member')
+          .innerJoinAndSelect('member.folder', 'folder')
+          .innerJoinAndSelect('folder.owner', 'owner')
+          .where('(member.userId = :userId OR member.email = :email)', {
+            userId: user.userId,
+            email: normalizedEmail,
+          })
+          .andWhere('folder.ownerId != :userId', { userId: user.userId })
+          .andWhere('folder.deletedAt IS NULL')
+          .orderBy('member.createdAt', 'DESC')
+          .getMany(),
+        this.fileRepository
+          .createQueryBuilder('file')
+          .innerJoinAndSelect('file.folder', 'folder')
+          .where('file.deletedAt IS NOT NULL')
+          .andWhere('folder.ownerId = :userId', { userId: user.userId })
+          .andWhere('folder.deletedAt IS NULL')
+          .orderBy('file.deletedAt', 'DESC')
+          .getMany(),
+      ]);
 
     const allFolderIds = Array.from(
       new Set([
         ...ownedFolders.map((folder) => folder.id),
+        ...trashedFolders.map((folder) => folder.id),
         ...memberships.map((membership) => membership.folder.id),
       ]),
     );
@@ -322,7 +405,8 @@ export class FoldersService {
       role: RoomRole,
     ): DashboardRoomSummary => {
       const stats = fileStatsByFolder.get(folder.id) ?? {
-        fileCount: 0,
+        activeFileCount: 0,
+        totalFileCount: 0,
         usedStorageBytes: 0,
       };
       return {
@@ -333,7 +417,7 @@ export class FoldersService {
         trackActivity: Boolean(folder.trackActivity),
         role,
         owner: toUserProfile(folder.owner),
-        fileCount: stats.fileCount,
+        fileCount: stats.activeFileCount,
         maxFileCount: MAX_ACTIVE_FILES_PER_ROOM,
         usedStorageBytes: stats.usedStorageBytes,
         maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
@@ -348,6 +432,41 @@ export class FoldersService {
       sharedWithMe: memberships.map((membership) =>
         toSummary(membership.folder, membership.role),
       ),
+      trashed: {
+        rooms: trashedFolders.map((folder) => {
+          const stats = fileStatsByFolder.get(folder.id) ?? {
+            activeFileCount: 0,
+            totalFileCount: 0,
+            usedStorageBytes: 0,
+          };
+          return {
+            id: folder.id,
+            name: folder.name,
+            description: folder.description ?? '',
+            isSearchable: folder.isSearchable,
+            trackActivity: Boolean(folder.trackActivity),
+            fileCount: stats.totalFileCount,
+            usedStorageBytes: stats.usedStorageBytes,
+            deletedAt: new Date(folder.deletedAt!).toISOString(),
+            purgeAfter: new Date(
+              folder.purgeAfter ?? folder.deletedAt!,
+            ).toISOString(),
+          };
+        }),
+        files: trashedFiles.map((file) => ({
+          id: file.id,
+          folderId: file.folderId,
+          folderName: file.folder.name,
+          originalName: file.originalName,
+          description: file.description ?? '',
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+          deletedAt: new Date(file.deletedAt!).toISOString(),
+          purgeAfter: new Date(
+            file.purgeAfter ?? file.deletedAt!,
+          ).toISOString(),
+        })),
+      },
     };
   }
 
@@ -551,7 +670,7 @@ export class FoldersService {
     name: string,
   ): Promise<FolderExistsResult> {
     const folder = await this.folderRepository.findOne({
-      where: { name },
+      where: { name, deletedAt: IsNull() },
       select: ['id', 'name', 'ownerId', 'isSearchable', 'trackActivity'],
     });
     if (!folder) {
@@ -607,7 +726,7 @@ export class FoldersService {
     ipAddress: string | null = null,
   ): Promise<VerifyFolderResult> {
     const folder = await this.folderRepository.findOne({
-      where: { name },
+      where: { name, deletedAt: IsNull() },
       relations: { owner: true },
     });
     if (!folder || !folder.isSearchable || !folder.passwordHash) {
@@ -670,25 +789,29 @@ export class FoldersService {
   ): Promise<RoomDetailsResult> {
     const folder = access.folder;
 
-    const files = await this.fileRepository.find({
-      where: { folderId: folder.id },
-      relations: { uploadedByUser: true },
-      order: { createdAt: 'ASC', originalName: 'ASC' },
-    });
-
-    const members =
+    const [files, members, usageRows] = await Promise.all([
+      this.fileRepository.find({
+        where: { folderId: folder.id, deletedAt: IsNull() },
+        relations: { uploadedByUser: true },
+        order: { createdAt: 'ASC', originalName: 'ASC' },
+      }),
       access.accessType === 'guest'
-        ? []
-        : await this.folderMemberRepository.find({
+        ? Promise.resolve([])
+        : this.folderMemberRepository.find({
             where: { folderId: folder.id },
             relations: { user: true },
             order: { createdAt: 'ASC' },
-          });
+          }),
+      // Total non-purged storage includes trashed files so restoring cannot bypass the 100 MB cap
+      this.dataSource.query(
+        `SELECT COALESCE(SUM("size_bytes"), 0)::bigint AS used_storage_bytes
+         FROM "files"
+         WHERE "folder_id" = $1`,
+        [folder.id],
+      ) as Promise<Array<{ used_storage_bytes: number | string }>>,
+    ]);
 
-    const usedStorageBytes = files.reduce(
-      (sum, file) => sum + file.sizeBytes,
-      0,
-    );
+    const usedStorageBytes = Number(usageRows[0]?.used_storage_bytes ?? 0);
 
     await this.activitiesService.recordActivity(toTrackableFolderRef(folder), {
       action: 'ROOM_VIEWED',
@@ -776,6 +899,152 @@ export class FoldersService {
       isSearchable: saved.isSearchable,
       trackActivity: Boolean(saved.trackActivity),
       updatedAt: new Date(saved.updatedAt ?? new Date()).toISOString(),
+    };
+  }
+
+  async deleteRoom(
+    access: RoomAccessContext,
+    actor: AuthenticatedUser,
+    permanent: boolean,
+    ipAddress: string | null = null,
+  ): Promise<DeleteRoomResult> {
+    const folder = access.folder;
+
+    if (permanent) {
+      const roomFiles = await this.fileRepository.find({
+        where: { folderId: folder.id },
+        select: ['id', 'storageKey', 'previewKey'],
+      });
+      const storageKeys = collectFileStorageKeys(roomFiles);
+      if (storageKeys.length > 0) {
+        await this.storageProvider.deleteObjects(storageKeys);
+      }
+
+      await this.folderRepository.delete({ id: folder.id });
+
+      return {
+        deleted: true,
+        permanent: true,
+        id: folder.id,
+        name: folder.name,
+        deletedFiles: roomFiles.length,
+      };
+    }
+
+    if (folder.deletedAt) {
+      throw new NotFoundException('Room not found');
+    }
+
+    const now = new Date();
+    const purgeAfter = computePurgeAfter(now, this.getTrashRetentionMinutes());
+    folder.deletedAt = now;
+    folder.purgeAfter = purgeAfter;
+    await this.folderRepository.save(folder);
+
+    emitSecurityEvent(FoldersService.name, {
+      event: 'ROOM_TRASHED',
+      reason: 'OWNER_MOVED_ROOM_TO_TRASH',
+      folderId: folder.id,
+      folderName: folder.name,
+      userId: actor.userId,
+      actorEmail: actor.email,
+      ipAddress,
+      purgeAfter: purgeAfter.toISOString(),
+    });
+
+    try {
+      await this.activitiesService.recordActivity(
+        toTrackableFolderRef(folder),
+        {
+          action: 'ROOM_TRASHED',
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          ipAddress,
+          metadata: { purgeAfter: purgeAfter.toISOString() },
+        },
+      );
+
+      const members = await this.folderMemberRepository.find({
+        where: { folderId: folder.id },
+        select: ['email'],
+      });
+      if (members.length > 0) {
+        await this.notificationsService.createManyNotifications(
+          members.map((member) => ({
+            recipientEmail: member.email,
+            folderId: folder.id,
+            folderName: folder.name,
+            type: 'ROOM_TRASHED',
+            title: `Room "${folder.name}" moved to Trash`,
+            message: `${actor.email} moved "${folder.name}" to Trash. It will be permanently purged unless restored.`,
+          })),
+        );
+      }
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-trash activity/notification write failed for room ${folder.id}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
+    }
+
+    return {
+      deleted: true,
+      permanent: false,
+      id: folder.id,
+      name: folder.name,
+      deletedAt: now.toISOString(),
+      purgeAfter: purgeAfter.toISOString(),
+    };
+  }
+
+  async restoreRoom(
+    access: RoomAccessContext,
+    actor: AuthenticatedUser,
+    ipAddress: string | null = null,
+  ): Promise<RestoreRoomResult> {
+    const folder = access.folder;
+
+    if (!folder.deletedAt) {
+      throw new BadRequestException('Room is not in Trash');
+    }
+    if (folder.purgeAfter && folder.purgeAfter.getTime() <= Date.now()) {
+      throw new GoneException(
+        'Room retention window has expired and it can no longer be restored',
+      );
+    }
+
+    folder.deletedAt = null;
+    folder.purgeAfter = null;
+    await this.folderRepository.save(folder);
+
+    try {
+      await this.activitiesService.recordActivity(
+        toTrackableFolderRef(folder),
+        {
+          action: 'ROOM_RESTORED',
+          actorUserId: actor.userId,
+          actorEmail: actor.email,
+          ipAddress,
+          metadata: {},
+        },
+      );
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-restore activity write failed for room ${folder.id}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
+    }
+
+    return {
+      restored: true,
+      id: folder.id,
+      name: folder.name,
     };
   }
 
@@ -950,12 +1219,23 @@ export class FoldersService {
   }
 
   private async loadFolderAggregates(folderIds: string[]): Promise<{
-    fileStatsByFolder: Map<string, { fileCount: number; usedStorageBytes: number }>;
+    fileStatsByFolder: Map<
+      string,
+      {
+        activeFileCount: number;
+        totalFileCount: number;
+        usedStorageBytes: number;
+      }
+    >;
     memberCountByFolder: Map<string, number>;
   }> {
     const fileStatsByFolder = new Map<
       string,
-      { fileCount: number; usedStorageBytes: number }
+      {
+        activeFileCount: number;
+        totalFileCount: number;
+        usedStorageBytes: number;
+      }
     >();
     const memberCountByFolder = new Map<string, number>();
 
@@ -965,7 +1245,8 @@ export class FoldersService {
 
     const fileRows = (await this.dataSource.query(
       `SELECT "folder_id",
-              COUNT(*)::int AS file_count,
+              COUNT(*) FILTER (WHERE "deleted_at" IS NULL)::int AS active_file_count,
+              COUNT(*)::int AS total_file_count,
               COALESCE(SUM("size_bytes"), 0)::bigint AS used_storage_bytes
        FROM "files"
        WHERE "folder_id" = ANY($1)
@@ -973,13 +1254,15 @@ export class FoldersService {
       [folderIds],
     )) as Array<{
       folder_id: string;
-      file_count: number | string;
+      active_file_count: number | string;
+      total_file_count: number | string;
       used_storage_bytes: number | string;
     }>;
 
     for (const row of fileRows) {
       fileStatsByFolder.set(row.folder_id, {
-        fileCount: Number(row.file_count),
+        activeFileCount: Number(row.active_file_count),
+        totalFileCount: Number(row.total_file_count),
         usedStorageBytes: Number(row.used_storage_bytes),
       });
     }

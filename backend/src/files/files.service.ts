@@ -1,10 +1,12 @@
 import {
   BadRequestException,
   ForbiddenException,
+  GoneException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,16 +14,18 @@ import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
 import {
   ActivitiesService,
   TrackableFolderRef,
 } from '../activities/activities.service';
 import {
+  DEFAULT_TRASH_RETENTION_MINUTES,
   DOWNLOAD_URL_EXPIRES_IN_SECONDS,
   LOCAL_DOWNLOAD_TOKEN_PURPOSE,
   MAX_ACTIVE_FILES_PER_ROOM,
   MAX_ROOM_STORAGE_BYTES,
+  RoomRole,
 } from '../common/constants';
 import {
   buildAttachmentContentDisposition,
@@ -30,6 +34,8 @@ import {
 import { AuthenticatedUser } from '../common/guards/user-jwt.guard';
 import {
   RoomFileItem,
+  collectFileStorageKeys,
+  computePurgeAfter,
   rollbackUploadedKeys,
   toRoomFileItem,
   uploadRoomFileBatch,
@@ -66,6 +72,28 @@ export interface UploadRoomFilesResult {
   maxFileCount: number;
   usedStorageBytes: number;
   maxStorageBytes: number;
+}
+
+export type DeleteFileResult =
+  | {
+      deleted: true;
+      permanent: false;
+      id: string;
+      originalName: string;
+      deletedAt: string;
+      purgeAfter: string;
+    }
+  | {
+      deleted: true;
+      permanent: true;
+      id: string;
+      originalName: string;
+    };
+
+export interface RestoreFileResult {
+  restored: true;
+  id: string;
+  originalName: string;
 }
 
 interface LocalDownloadTokenPayload {
@@ -242,7 +270,7 @@ export class FilesService {
     }
 
     const file = await this.fileRepository.findOne({
-      where: { id: fileId, folderId },
+      where: { id: fileId, folderId, deletedAt: IsNull() },
       relations: { uploadedByUser: true },
     });
     if (!file) {
@@ -276,6 +304,165 @@ export class FilesService {
     return toRoomFileItem(saved);
   }
 
+  async deleteFile(
+    room: TrackableFolderRef,
+    actor: AuthenticatedUser,
+    actorRole: RoomRole,
+    fileId: string,
+    permanent: boolean,
+    ipAddress: string | null = null,
+  ): Promise<DeleteFileResult> {
+    const folderId = room.id;
+
+    if (permanent) {
+      if (actorRole !== 'OWNER') {
+        throw new ForbiddenException(
+          'Only the room owner can permanently delete files',
+        );
+      }
+
+      const file = await this.fileRepository.findOne({
+        where: { id: fileId, folderId },
+      });
+      if (!file) {
+        throw new NotFoundException('File not found in this room');
+      }
+
+      const keys = collectFileStorageKeys([file]);
+      if (keys.length > 0) {
+        await this.storageProvider.deleteObjects(keys);
+      }
+
+      await this.fileRepository.delete({ id: file.id, folderId });
+
+      return {
+        deleted: true,
+        permanent: true,
+        id: file.id,
+        originalName: file.originalName,
+      };
+    }
+
+    const file = await this.fileRepository.findOne({
+      where: { id: fileId, folderId, deletedAt: IsNull() },
+    });
+    if (!file) {
+      throw new NotFoundException('File not found in this room');
+    }
+
+    const retentionMinutes =
+      this.configService.get('TRASH_RETENTION_MINUTES', { infer: true }) ??
+      DEFAULT_TRASH_RETENTION_MINUTES;
+    const now = new Date();
+    const purgeAfter = computePurgeAfter(now, retentionMinutes);
+
+    file.deletedAt = now;
+    file.purgeAfter = purgeAfter;
+    await this.fileRepository.save(file);
+
+    try {
+      await this.activitiesService.recordActivity(room, {
+        action: 'FILE_DELETED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        fileId: file.id,
+        ipAddress,
+        metadata: {
+          fileName: file.originalName,
+          sizeBytes: file.sizeBytes,
+          purgeAfter: purgeAfter.toISOString(),
+        },
+      });
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-delete activity write failed for file ${file.id}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
+    }
+
+    return {
+      deleted: true,
+      permanent: false,
+      id: file.id,
+      originalName: file.originalName,
+      deletedAt: now.toISOString(),
+      purgeAfter: purgeAfter.toISOString(),
+    };
+  }
+
+  async restoreFile(
+    room: TrackableFolderRef,
+    actor: AuthenticatedUser,
+    fileId: string,
+    ipAddress: string | null = null,
+  ): Promise<RestoreFileResult> {
+    const folderId = room.id;
+
+    const restoredFile = await this.dataSource.transaction(async (manager) => {
+      const lockedRows = (await manager.query(
+        'SELECT "id" FROM "folders" WHERE "id" = $1 AND "deleted_at" IS NULL FOR UPDATE',
+        [folderId],
+      )) as Array<{ id: string }>;
+      if (lockedRows.length === 0) {
+        throw new NotFoundException('Room not found');
+      }
+
+      const file = await manager.findOne(FileEntity, {
+        where: { id: fileId, folderId },
+      });
+      if (!file) {
+        throw new NotFoundException('File not found in this room');
+      }
+      if (!file.deletedAt) {
+        throw new BadRequestException('File is not in Trash');
+      }
+      if (file.purgeAfter && file.purgeAfter.getTime() <= Date.now()) {
+        throw new GoneException(
+          'File retention window has expired and it can no longer be restored',
+        );
+      }
+
+      const usage = await this.getRoomUsage(manager, folderId);
+      if (usage.fileCount >= MAX_ACTIVE_FILES_PER_ROOM) {
+        throw new PayloadTooLargeException(
+          `Room already has the maximum of ${MAX_ACTIVE_FILES_PER_ROOM} active files`,
+        );
+      }
+
+      file.deletedAt = null;
+      file.purgeAfter = null;
+      return manager.save(FileEntity, file);
+    });
+
+    try {
+      await this.activitiesService.recordActivity(room, {
+        action: 'FILE_RESTORED',
+        actorUserId: actor.userId,
+        actorEmail: actor.email,
+        fileId: restoredFile.id,
+        ipAddress,
+        metadata: { fileName: restoredFile.originalName },
+      });
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-restore activity write failed for file ${restoredFile.id}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
+    }
+
+    return {
+      restored: true,
+      id: restoredFile.id,
+      originalName: restoredFile.originalName,
+    };
+  }
+
   async createDownloadUrl(
     room: TrackableFolderRef,
     actor: AuthenticatedUser,
@@ -284,7 +471,7 @@ export class FilesService {
   ): Promise<DownloadUrlResult> {
     const folderId = room.id;
     const file = await this.fileRepository.findOne({
-      where: { id: fileId, folderId },
+      where: { id: fileId, folderId, deletedAt: IsNull() },
     });
 
     if (!file) {
@@ -394,7 +581,7 @@ export class FilesService {
     folderId: string,
   ): Promise<{ fileCount: number; usedStorageBytes: number }> {
     const rows = (await executor.query(
-      `SELECT COUNT(*)::int AS file_count,
+      `SELECT COUNT(*) FILTER (WHERE "deleted_at" IS NULL)::int AS file_count,
               COALESCE(SUM("size_bytes"), 0)::bigint AS used_storage_bytes
        FROM "files"
        WHERE "folder_id" = $1`,

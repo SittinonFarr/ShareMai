@@ -8,6 +8,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { FileScanStatus } from '../../common/constants';
 import { FolderEntity } from './folder.entity';
 import { UserEntity } from './user.entity';
 
@@ -42,11 +43,24 @@ export class FileEntity {
   @Column({ name: 'storage_key', type: 'text' })
   storageKey: string;
 
+  @Column({ name: 'preview_key', type: 'text', nullable: true })
+  previewKey: string | null;
+
   @Column({ name: 'mime_type', type: 'varchar', length: 120 })
   mimeType: string;
 
   @Column({ name: 'size_bytes', type: 'integer' })
   sizeBytes: number;
+
+  @Column({ name: 'scan_status', type: 'varchar', length: 16, default: 'VERIFIED' })
+  scanStatus: FileScanStatus;
+
+  @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
+  deletedAt: Date | null;
+
+  @Index('idx_files_purge_after')
+  @Column({ name: 'purge_after', type: 'timestamptz', nullable: true })
+  purgeAfter: Date | null;
 
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

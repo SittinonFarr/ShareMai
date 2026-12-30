@@ -67,9 +67,84 @@ export interface DashboardRoomSummary {
   updatedAt: string;
 }
 
+export interface TrashedRoomSummary {
+  id: string;
+  name: string;
+  description: string;
+  isSearchable: boolean;
+  trackActivity: boolean;
+  fileCount: number;
+  usedStorageBytes: number;
+  deletedAt: string;
+  purgeAfter: string;
+}
+
+export interface TrashedFileSummary {
+  id: string;
+  folderId: string;
+  folderName: string;
+  originalName: string;
+  description: string;
+  mimeType: string;
+  sizeBytes: number;
+  deletedAt: string;
+  purgeAfter: string;
+}
+
+export interface DashboardTrashSummary {
+  rooms: TrashedRoomSummary[];
+  files: TrashedFileSummary[];
+}
+
 export interface DashboardRoomsResponse {
   owned: DashboardRoomSummary[];
   sharedWithMe: DashboardRoomSummary[];
+  trashed: DashboardTrashSummary;
+}
+
+export type DeleteRoomResponse =
+  | {
+      deleted: true;
+      permanent: false;
+      id: string;
+      name: string;
+      deletedAt: string;
+      purgeAfter: string;
+    }
+  | {
+      deleted: true;
+      permanent: true;
+      id: string;
+      name: string;
+      deletedFiles: number;
+    };
+
+export interface RestoreRoomResponse {
+  restored: true;
+  id: string;
+  name: string;
+}
+
+export type DeleteFileResponse =
+  | {
+      deleted: true;
+      permanent: false;
+      id: string;
+      originalName: string;
+      deletedAt: string;
+      purgeAfter: string;
+    }
+  | {
+      deleted: true;
+      permanent: true;
+      id: string;
+      originalName: string;
+    };
+
+export interface RestoreFileResponse {
+  restored: true;
+  id: string;
+  originalName: string;
 }
 
 export interface InitialMemberInput {
@@ -519,6 +594,30 @@ export function updateRoomSettings(
   );
 }
 
+export function deleteRoom(
+  name: string,
+  options?: { permanent?: boolean },
+): Promise<DeleteRoomResponse> {
+  const query = options?.permanent ? '?permanent=true' : '';
+  return requestJson<DeleteRoomResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}${query}`,
+    {
+      method: 'DELETE',
+      headers: buildUserAuthHeaders(),
+    },
+  );
+}
+
+export function restoreRoom(name: string): Promise<RestoreRoomResponse> {
+  return requestJson<RestoreRoomResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/restore`,
+    {
+      method: 'POST',
+      headers: buildUserAuthHeaders(),
+    },
+  );
+}
+
 export function inviteRoomMember(
   name: string,
   email: string,
@@ -599,6 +698,34 @@ export function updateRoomFile(
       method: 'PATCH',
       headers: buildUserAuthHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(input),
+    },
+  );
+}
+
+export function deleteRoomFile(
+  name: string,
+  fileId: string,
+  options?: { permanent?: boolean },
+): Promise<DeleteFileResponse> {
+  const query = options?.permanent ? '?permanent=true' : '';
+  return requestJson<DeleteFileResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/files/${encodeURIComponent(fileId)}${query}`,
+    {
+      method: 'DELETE',
+      headers: buildUserAuthHeaders(),
+    },
+  );
+}
+
+export function restoreRoomFile(
+  name: string,
+  fileId: string,
+): Promise<RestoreFileResponse> {
+  return requestJson<RestoreFileResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/files/${encodeURIComponent(fileId)}/restore`,
+    {
+      method: 'POST',
+      headers: buildUserAuthHeaders(),
     },
   );
 }

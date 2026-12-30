@@ -21,6 +21,7 @@ export interface EnvConfig extends DatabaseEnvConfig {
   FRONTEND_ORIGIN: string;
   PUBLIC_API_URL: string;
   ENABLE_LOCAL_CRON: boolean;
+  TRASH_RETENTION_MINUTES: number;
 }
 
 function readString(raw: Record<string, unknown>, key: string): string {
@@ -51,6 +52,26 @@ function parsePort(
   const parsed = Number(value);
   if (parsed < 1 || parsed > 65535) {
     throw new Error(`Port ${key} out of range (1-65535): ${parsed}`);
+  }
+  return parsed;
+}
+
+function parsePositiveInt(
+  raw: Record<string, unknown>,
+  key: string,
+  defaultValue: number,
+  maxValue: number,
+): number {
+  const value = readString(raw, key);
+  if (!value) {
+    return defaultValue;
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid integer for ${key}: "${value}"`);
+  }
+  const parsed = Number(value);
+  if (parsed < 1 || parsed > maxValue) {
+    throw new Error(`${key} out of range (1-${maxValue}): ${parsed}`);
   }
   return parsed;
 }
@@ -139,6 +160,12 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
 
   const enableLocalCron =
     readString(raw, 'ENABLE_LOCAL_CRON').toLowerCase() === 'true';
+  const trashRetentionMinutes = parsePositiveInt(
+    raw,
+    'TRASH_RETENTION_MINUTES',
+    5,
+    43_200,
+  );
 
   return {
     NODE_ENV: nodeEnv,
@@ -153,5 +180,6 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
     FRONTEND_ORIGIN: frontendOrigin,
     PUBLIC_API_URL: publicApiUrl,
     ENABLE_LOCAL_CRON: enableLocalCron,
+    TRASH_RETENTION_MINUTES: trashRetentionMinutes,
   };
 }

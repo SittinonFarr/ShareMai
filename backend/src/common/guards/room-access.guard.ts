@@ -20,9 +20,13 @@ import { FolderEntity } from '../../database/entities/folder.entity';
 import { RequestWithUserAuth } from './user-jwt.guard';
 
 export const REQUIRED_ROOM_ROLES_KEY = 'required_room_roles';
+export const ALLOW_TRASHED_ROOM_KEY = 'allow_trashed_room';
 
 export const RequireRoomRoles = (...roles: RoomRole[]) =>
   SetMetadata(REQUIRED_ROOM_ROLES_KEY, roles);
+
+export const AllowTrashedRoom = () =>
+  SetMetadata(ALLOW_TRASHED_ROOM_KEY, true);
 
 export type RoomAccessType = 'owner' | 'member' | 'guest';
 
@@ -76,6 +80,16 @@ export class RoomAccessGuard implements CanActivate {
       relations: { owner: true },
     });
     if (!folder) {
+      throw new NotFoundException('Room not found');
+    }
+
+    const allowTrashedRoom = Boolean(
+      this.reflector.getAllAndOverride<boolean>(ALLOW_TRASHED_ROOM_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ]),
+    );
+    if (folder.deletedAt && !allowTrashedRoom) {
       throw new NotFoundException('Room not found');
     }
 

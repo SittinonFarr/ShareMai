@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UploadedFiles,
   UseGuards,
@@ -23,6 +24,7 @@ import {
   MAX_FILE_SIZE_BYTES,
 } from '../common/constants';
 import {
+  AllowTrashedRoom,
   RequestWithRoomAccess,
   RequireRoomRoles,
   RoomAccessGuard,
@@ -32,6 +34,7 @@ import {
   UserJwtGuard,
 } from '../common/guards/user-jwt.guard';
 import { extractClientIp } from '../common/request-ip.util';
+import { isPermanentDeleteFlag } from '../common/room-file.util';
 import { CreateFolderDto } from './dto/create-folder.dto';
 import { InviteMemberDto } from './dto/invite-member.dto';
 import { UpdateFolderDto } from './dto/update-folder.dto';
@@ -40,8 +43,10 @@ import { VerifyFolderDto } from './dto/verify-folder.dto';
 import {
   CreateFolderResult,
   DashboardRoomsResult,
+  DeleteRoomResult,
   FolderExistsResult,
   FoldersService,
+  RestoreRoomResult,
   RoomDetailsResult,
   RoomMemberItem,
   UpdateRoomResult,
@@ -141,6 +146,37 @@ export class FoldersController {
     @Body() dto: UpdateFolderDto,
   ): Promise<UpdateRoomResult> {
     return this.foldersService.updateRoomSettings(req.roomAccess!, dto);
+  }
+
+  @Delete(':name')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @AllowTrashedRoom()
+  @RequireRoomRoles('OWNER')
+  async deleteRoom(
+    @Req() req: RequestWithRoomAccess,
+    @Query('permanent') permanent?: string,
+  ): Promise<DeleteRoomResult> {
+    return this.foldersService.deleteRoom(
+      req.roomAccess!,
+      req.user!,
+      isPermanentDeleteFlag(permanent),
+      extractClientIp(req),
+    );
+  }
+
+  @Post(':name/restore')
+  @HttpCode(200)
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  @AllowTrashedRoom()
+  @RequireRoomRoles('OWNER')
+  async restoreRoom(
+    @Req() req: RequestWithRoomAccess,
+  ): Promise<RestoreRoomResult> {
+    return this.foldersService.restoreRoom(
+      req.roomAccess!,
+      req.user!,
+      extractClientIp(req),
+    );
   }
 
   @Post(':name/members')
