@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -25,14 +26,17 @@ import {
   RoomRole,
 } from '../common/constants';
 import {
-  sanitizeOriginalName,
-  toSafeStorageSlug,
-} from '../common/filename.sanitizer';
-import {
   RoomAccessContext,
   RoomAccessType,
 } from '../common/guards/room-access.guard';
 import { AuthenticatedUser } from '../common/guards/user-jwt.guard';
+import {
+  RoomFileItem,
+  computePasswordVersion,
+  rollbackUploadedKeys,
+  toRoomFileItem,
+  uploadRoomFileBatch,
+} from '../common/room-file.util';
 import {
   assertRoomQuota,
   validateUploadFiles,
@@ -118,16 +122,7 @@ export interface RoomMemberItem {
   createdAt: string;
 }
 
-export interface RoomFileItem {
-  id: string;
-  originalName: string;
-  description: string;
-  mimeType: string;
-  sizeBytes: number;
-  uploadedBy: UserProfile;
-  createdAt: string;
-  updatedAt: string;
-}
+export type { RoomFileItem };
 
 export interface RoomDetailsResult {
   id: string;
@@ -179,26 +174,6 @@ function toMemberItem(member: FolderMemberEntity): RoomMemberItem {
     displayName: member.user?.displayName ?? null,
     avatarUrl: member.user?.avatarUrl ?? null,
     createdAt: new Date(member.createdAt).toISOString(),
-  };
-}
-
-function toFileItem(file: FileEntity): RoomFileItem {
-  return {
-    id: file.id,
-    originalName: file.originalName,
-    description: file.description ?? '',
-    mimeType: file.mimeType,
-    sizeBytes: file.sizeBytes,
-    uploadedBy: file.uploadedByUser
-      ? toUserProfile(file.uploadedByUser)
-      : {
-          id: file.uploadedByUserId,
-          email: '',
-          displayName: 'Unknown',
-          avatarUrl: null,
-        },
-    createdAt: new Date(file.createdAt).toISOString(),
-    updatedAt: new Date(file.updatedAt ?? file.createdAt).toISOString(),
   };
 }
 
@@ -276,6 +251,8 @@ function parseInitialMembers(
 
 @Injectable()
 export class FoldersService {
+  private readonly logger = new Logger(FoldersService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(FolderEntity)
@@ -407,36 +384,14 @@ export class FoldersService {
 
     const folderId = randomUUID();
     const uploadedKeys: string[] = [];
-    const preparedFiles: Array<{
-      id: string;
-      originalName: string;
-      storageKey: string;
-      mimeType: string;
-      sizeBytes: number;
-    }> = [];
 
     try {
-      for (const file of validatedFiles) {
-        const fileId = randomUUID();
-        const originalName = sanitizeOriginalName(file.originalname);
-        const safeSlug = toSafeStorageSlug(originalName);
-        const storageKey = `rooms/${folderId}/${fileId}-${safeSlug}`;
-        const mimeType = (file.mimetype || 'application/octet-stream').slice(
-          0,
-          120,
-        );
-
-        await this.storageProvider.upload(storageKey, file.buffer, mimeType);
-        uploadedKeys.push(storageKey);
-
-        preparedFiles.push({
-          id: fileId,
-          originalName,
-          storageKey,
-          mimeType,
-          sizeBytes: file.size,
-        });
-      }
+      const preparedFiles = await uploadRoomFileBatch(
+        this.storageProvider,
+        folderId,
+        validatedFiles,
+        uploadedKeys,
+      );
 
       const savedFolder = await this.dataSource.transaction(async (manager) => {
         const folder = manager.create(FolderEntity, {
@@ -499,13 +454,7 @@ export class FoldersService {
         createdAt: new Date(savedFolder.createdAt).toISOString(),
       };
     } catch (error) {
-      if (uploadedKeys.length > 0) {
-        try {
-          await this.storageProvider.deleteObjects(uploadedKeys);
-        } catch {
-          // Preserve original failure after best-effort rollback
-        }
-      }
+      await rollbackUploadedKeys(this.storageProvider, uploadedKeys);
 
       if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
         throw new ConflictException('Room name is already in use');
@@ -579,6 +528,16 @@ export class FoldersService {
 
     const passwordMatch = await bcrypt.compare(password, folder.passwordHash);
     if (!passwordMatch) {
+      this.logger.warn(
+        JSON.stringify({
+          event: 'ACCESS_DENIED',
+          reason: 'INVALID_GUEST_PASSWORD',
+          folderId: folder.id,
+          folderName: folder.name,
+          userId: user.userId,
+          actorEmail: user.email,
+        }),
+      );
       throw new UnauthorizedException('Invalid password');
     }
 
@@ -589,6 +548,7 @@ export class FoldersService {
         folderId: folder.id,
         folderName: folder.name,
         role: 'VIEWER',
+        pwdVersion: computePasswordVersion(folder.passwordHash),
       },
       { expiresIn: ROOM_GUEST_JWT_TTL_SECONDS },
     );
@@ -638,7 +598,7 @@ export class FoldersService {
       fileCount: files.length,
       maxFileCount: MAX_ACTIVE_FILES_PER_ROOM,
       members: members.map(toMemberItem),
-      files: files.map(toFileItem),
+      files: files.map((file) => toRoomFileItem(file)),
     };
   }
 

@@ -8,6 +8,7 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { Repository } from 'typeorm';
 import { ROOM_GUEST_TOKEN_PURPOSE, RoomRole } from '../constants';
+import { computePasswordVersion } from '../room-file.util';
 import { FolderMemberEntity } from '../../database/entities/folder-member.entity';
 import { FolderEntity } from '../../database/entities/folder.entity';
 import {
@@ -176,11 +177,13 @@ describe('RoomAccessGuard', () => {
   });
 
   it('grants VIEWER guest access to searchable room with valid X-Room-Token and blocks mutations with 403', async () => {
+    const hash = '$2a$10$validsearchablepasswordhash';
     folderRepo.findOne.mockResolvedValue({
       id: 'f1',
       name: 'public_docs',
       ownerId: 'u-owner',
       isSearchable: true,
+      passwordHash: hash,
     });
     const guestToken = jwtService.sign(
       {
@@ -189,6 +192,7 @@ describe('RoomAccessGuard', () => {
         folderId: 'f1',
         folderName: 'public_docs',
         role: 'VIEWER',
+        pwdVersion: computePasswordVersion(hash),
       },
       { expiresIn: 3600 },
     );
@@ -215,12 +219,47 @@ describe('RoomAccessGuard', () => {
     );
   });
 
+  it('rejects old guest X-Room-Token with 403 immediately after Guest Password is rotated', async () => {
+    const oldHash = '$2a$10$oldpasswordhashvalue123';
+    const newHash = '$2a$10$newrotatedpasswordhash9';
+    folderRepo.findOne.mockResolvedValueOnce({
+      id: 'f1',
+      name: 'public_docs',
+      ownerId: 'u-owner',
+      isSearchable: true,
+      passwordHash: newHash,
+    });
+
+    const staleToken = jwtService.sign(
+      {
+        purpose: ROOM_GUEST_TOKEN_PURPOSE,
+        userId: 'u-guest',
+        folderId: 'f1',
+        folderName: 'public_docs',
+        role: 'VIEWER',
+        pwdVersion: computePasswordVersion(oldHash),
+      },
+      { expiresIn: 3600 },
+    );
+
+    const { context } = makeContext({
+      user: { userId: 'u-guest', email: 'guest@sharemai.local' },
+      folderName: 'public_docs',
+      roomToken: staleToken,
+    });
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
   it('rejects cross-room, cross-user, or wrong-purpose X-Room-Token with 403', async () => {
+    const hash = '$2a$10$roomapasswordhash123456';
     folderRepo.findOne.mockResolvedValue({
       id: 'f1',
       name: 'room_a',
       ownerId: 'u-owner',
       isSearchable: true,
+      passwordHash: hash,
     });
 
     const wrongRoomToken = jwtService.sign(
@@ -230,6 +269,7 @@ describe('RoomAccessGuard', () => {
         folderId: 'f2',
         folderName: 'room_b',
         role: 'VIEWER',
+        pwdVersion: computePasswordVersion(hash),
       },
       { expiresIn: 3600 },
     );
@@ -240,6 +280,7 @@ describe('RoomAccessGuard', () => {
         folderId: 'f1',
         folderName: 'room_a',
         role: 'VIEWER',
+        pwdVersion: computePasswordVersion(hash),
       },
       { expiresIn: 3600 },
     );

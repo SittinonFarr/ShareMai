@@ -349,6 +349,7 @@ describe('FoldersService', () => {
         folderId: string;
         folderName: string;
         role: string;
+        pwdVersion: string;
       }>(verified.roomAccessToken);
       expect(payload).toMatchObject({
         purpose: ROOM_GUEST_TOKEN_PURPOSE,
@@ -357,6 +358,8 @@ describe('FoldersService', () => {
         folderName: 'searchable_room',
         role: 'VIEWER',
       });
+      expect(typeof payload.pwdVersion).toBe('string');
+      expect(payload.pwdVersion).toHaveLength(16);
     });
   });
 
@@ -446,6 +449,36 @@ describe('FoldersService', () => {
         id: 'member-1',
         folderId: 'f1',
       });
+    });
+
+    it('updates member role (EDITOR <-> VIEWER), removes members, and throws 404 when missing', async () => {
+      const access = makeOwnerAccess();
+      const existingMember = {
+        id: 'member-2',
+        folderId: 'f1',
+        email: 'bob@sharemai.local',
+        userId: 'user-bob',
+        role: 'EDITOR',
+        createdAt: new Date(),
+        user: { displayName: 'Bob', avatarUrl: null },
+      };
+      memberRepo.findOne.mockResolvedValueOnce(existingMember);
+
+      const demoted = await service.updateMemberRole(access, 'member-2', {
+        role: 'VIEWER',
+      });
+      expect(demoted.role).toBe('VIEWER');
+
+      memberRepo.delete.mockResolvedValueOnce({ affected: 1 });
+      await expect(service.removeMember(access, 'member-2')).resolves.toEqual({
+        removed: true,
+        memberId: 'member-2',
+      });
+
+      memberRepo.delete.mockResolvedValueOnce({ affected: 0 });
+      await expect(service.removeMember(access, 'missing-id')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

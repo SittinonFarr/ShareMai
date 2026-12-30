@@ -12,6 +12,7 @@ import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ROOM_GUEST_TOKEN_PURPOSE, RoomRole } from '../constants';
+import { computePasswordVersion } from '../room-file.util';
 import { FolderMemberEntity } from '../../database/entities/folder-member.entity';
 import { FolderEntity } from '../../database/entities/folder.entity';
 import { RequestWithUserAuth } from './user-jwt.guard';
@@ -29,6 +30,7 @@ export interface RoomGuestJwtPayload {
   folderId: string;
   folderName: string;
   role: 'VIEWER';
+  pwdVersion: string;
   iat?: number;
   exp?: number;
 }
@@ -149,11 +151,13 @@ export class RoomAccessGuard implements CanActivate {
     }
 
     if (
+      !folder.passwordHash ||
       payload.purpose !== ROOM_GUEST_TOKEN_PURPOSE ||
       payload.userId !== userId ||
       payload.folderId !== folder.id ||
       payload.folderName !== folder.name ||
-      payload.role !== 'VIEWER'
+      payload.role !== 'VIEWER' ||
+      payload.pwdVersion !== computePasswordVersion(folder.passwordHash)
     ) {
       throw new ForbiddenException('Room access token is not valid for this room');
     }

@@ -227,6 +227,32 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
       .attach('files', Buffer.from('nope'), 'nope.txt')
       .expect(403);
 
+    // Owner rotates Guest Password -> old guest token is immediately revoked (403)
+    await request(app.getHttpServer())
+      .patch('/api/folders/open_library')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ password: 'newpassword99' })
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/folders/open_library')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .set('X-Room-Token', guestToken)
+      .expect(403);
+
+    // Unlocking with the rotated password grants a fresh valid VIEWER token
+    const refreshedVerify = await request(app.getHttpServer())
+      .post('/api/folders/open_library/verify')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .send({ password: 'newpassword99' })
+      .expect(200);
+    const refreshedGuestToken = refreshedVerify.body.roomAccessToken as string;
+    await request(app.getHttpServer())
+      .get('/api/folders/open_library')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .set('X-Room-Token', refreshedGuestToken)
+      .expect(200);
+
     // Owner switches room back to Private -> guest token immediately invalidated (404)
     await request(app.getHttpServer())
       .patch('/api/folders/open_library')
@@ -237,7 +263,7 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
     await request(app.getHttpServer())
       .get('/api/folders/open_library')
       .set('Authorization', `Bearer ${bobToken}`)
-      .set('X-Room-Token', guestToken)
+      .set('X-Room-Token', refreshedGuestToken)
       .expect(404);
   });
 
@@ -312,7 +338,7 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
     expect(editRes.body.originalName).toBe('editor-renamed.txt');
     expect(editRes.body.description).toBe('Added by Bob');
 
-    // EDITOR still gets 403 on room settings and member management
+    // EDITOR still gets 403 on room settings and all member management routes
     await request(app.getHttpServer())
       .patch('/api/folders/rbac_workspace')
       .set('Authorization', `Bearer ${bobToken}`)
@@ -323,6 +349,55 @@ describe('Workspace Dashboard, Dual-Track Access & RBAC (e2e)', () => {
       .set('Authorization', `Bearer ${bobToken}`)
       .send({ email: 'charlie@sharemai.local', role: 'VIEWER' })
       .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/api/folders/rbac_workspace/members/${bobMemberId}`)
+      .set('Authorization', `Bearer ${bobToken}`)
+      .send({ role: 'VIEWER' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .delete(`/api/folders/rbac_workspace/members/${bobMemberId}`)
+      .set('Authorization', `Bearer ${bobToken}`)
+      .expect(403);
+
+    // OWNER demotes Bob back to VIEWER -> Bob can no longer upload (403)
+    await request(app.getHttpServer())
+      .patch(`/api/folders/rbac_workspace/members/${bobMemberId}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ role: 'VIEWER' })
+      .expect(200);
+    await request(app.getHttpServer())
+      .post('/api/folders/rbac_workspace/files')
+      .set('Authorization', `Bearer ${bobToken}`)
+      .attach('files', Buffer.from('demoted'), 'demoted.txt')
+      .expect(403);
+
+    // OWNER invites Charlie then removes Charlie via DELETE /members/:memberId
+    const charlieToken = await signInDevUser(
+      app,
+      'charlie@sharemai.local',
+      'Charlie',
+    );
+    const charlieInvite = await request(app.getHttpServer())
+      .post('/api/folders/rbac_workspace/members')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ email: 'charlie@sharemai.local', role: 'VIEWER' })
+      .expect(201);
+    const charlieMemberId = charlieInvite.body.id as string;
+
+    await request(app.getHttpServer())
+      .get('/api/folders/rbac_workspace')
+      .set('Authorization', `Bearer ${charlieToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .delete(`/api/folders/rbac_workspace/members/${charlieMemberId}`)
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get('/api/folders/rbac_workspace')
+      .set('Authorization', `Bearer ${charlieToken}`)
+      .expect(404);
 
     // OWNER cannot leave their own room -> 400
     await request(app.getHttpServer())

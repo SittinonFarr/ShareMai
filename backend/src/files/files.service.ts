@@ -9,7 +9,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
-import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { DataSource, Repository } from 'typeorm';
@@ -22,9 +21,14 @@ import {
 import {
   buildAttachmentContentDisposition,
   sanitizeOriginalName,
-  toSafeStorageSlug,
 } from '../common/filename.sanitizer';
 import { AuthenticatedUser } from '../common/guards/user-jwt.guard';
+import {
+  RoomFileItem,
+  rollbackUploadedKeys,
+  toRoomFileItem,
+  uploadRoomFileBatch,
+} from '../common/room-file.util';
 import {
   assertRoomQuota,
   validateUploadFiles,
@@ -32,7 +36,6 @@ import {
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
 import { UserEntity } from '../database/entities/user.entity';
-import { RoomFileItem } from '../folders/folders.service';
 import { resolveSafeLocalPath } from '../storage/local-path.util';
 import {
   STORAGE_PROVIDER,
@@ -71,28 +74,6 @@ interface RoomUsageRow {
   used_storage_bytes: number | string;
 }
 
-function toRoomFileItem(file: FileEntity, fallbackUser?: UserProfile): RoomFileItem {
-  const uploadedBy: UserProfile = file.uploadedByUser
-    ? toUserProfile(file.uploadedByUser)
-    : fallbackUser ?? {
-        id: file.uploadedByUserId,
-        email: '',
-        displayName: 'Unknown',
-        avatarUrl: null,
-      };
-
-  return {
-    id: file.id,
-    originalName: file.originalName,
-    description: file.description ?? '',
-    mimeType: file.mimeType,
-    sizeBytes: file.sizeBytes,
-    uploadedBy,
-    createdAt: new Date(file.createdAt ?? new Date()).toISOString(),
-    updatedAt: new Date(file.updatedAt ?? file.createdAt ?? new Date()).toISOString(),
-  };
-}
-
 @Injectable()
 export class FilesService {
   constructor(
@@ -123,36 +104,14 @@ export class FilesService {
     });
 
     const uploadedKeys: string[] = [];
-    const preparedFiles: Array<{
-      id: string;
-      originalName: string;
-      storageKey: string;
-      mimeType: string;
-      sizeBytes: number;
-    }> = [];
 
     try {
-      for (const file of validatedFiles) {
-        const fileId = randomUUID();
-        const originalName = sanitizeOriginalName(file.originalname);
-        const safeSlug = toSafeStorageSlug(originalName);
-        const storageKey = `rooms/${folderId}/${fileId}-${safeSlug}`;
-        const mimeType = (file.mimetype || 'application/octet-stream').slice(
-          0,
-          120,
-        );
-
-        await this.storageProvider.upload(storageKey, file.buffer, mimeType);
-        uploadedKeys.push(storageKey);
-
-        preparedFiles.push({
-          id: fileId,
-          originalName,
-          storageKey,
-          mimeType,
-          sizeBytes: file.size,
-        });
-      }
+      const preparedFiles = await uploadRoomFileBatch(
+        this.storageProvider,
+        folderId,
+        validatedFiles,
+        uploadedKeys,
+      );
 
       const { savedFiles, totalFileCount, totalUsedStorageBytes } =
         await this.dataSource.transaction(async (manager) => {
@@ -220,13 +179,7 @@ export class FilesService {
         maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
       };
     } catch (error) {
-      if (uploadedKeys.length > 0) {
-        try {
-          await this.storageProvider.deleteObjects(uploadedKeys);
-        } catch {
-          // Preserve original failure after best-effort rollback
-        }
-      }
+      await rollbackUploadedKeys(this.storageProvider, uploadedKeys);
       throw error;
     }
   }

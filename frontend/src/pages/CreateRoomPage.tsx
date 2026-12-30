@@ -1,19 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import {
-  FileDropzone,
-  MAX_FILES_PER_UPLOAD,
-  MAX_FILE_SIZE_BYTES,
-} from '../components/FileDropzone';
+import { FileDropzone } from '../components/FileDropzone';
 import {
   createRoom,
   type InitialMemberInput,
   type MemberRole,
 } from '../services/api';
-import {
-  MAX_MULTIPART_PAYLOAD_BYTES,
-  formatBytes,
-} from '../utils/storageQuota';
+import { validateClientUploadFiles } from '../utils/storageQuota';
 
 const FOLDER_NAME_REGEX = /^[a-zA-Z0-9_-]{3,100}$/;
 
@@ -66,22 +59,7 @@ export function CreateRoomPage() {
     if (isSearchable && password.length < 4) {
       return 'Searchable rooms require a Guest Password of at least 4 characters.';
     }
-    if (files.length > MAX_FILES_PER_UPLOAD) {
-      return `You can attach at most ${MAX_FILES_PER_UPLOAD} initial files.`;
-    }
-    const emptyFile = files.find((file) => file.size === 0);
-    if (emptyFile) {
-      return `File "${emptyFile.name}" is empty (0 bytes).`;
-    }
-    const oversizeFile = files.find((file) => file.size > MAX_FILE_SIZE_BYTES);
-    if (oversizeFile) {
-      return `File "${oversizeFile.name}" exceeds the 10 MB per-file limit.`;
-    }
-    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
-    if (totalBytes > MAX_MULTIPART_PAYLOAD_BYTES) {
-      return `Selected files total ${formatBytes(totalBytes)}, exceeding the 30 MB per-request upload ceiling.`;
-    }
-    return null;
+    return validateClientUploadFiles(files, { minFiles: 0 });
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {

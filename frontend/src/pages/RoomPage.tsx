@@ -1,27 +1,22 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import {
-  FileDropzone,
-  MAX_FILES_PER_UPLOAD,
-  MAX_FILE_SIZE_BYTES,
-  formatBytes,
-} from '../components/FileDropzone';
+import { FileDropzone, formatBytes } from '../components/FileDropzone';
 import { MembersPanel } from '../components/MembersPanel';
+import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
 import { StorageUsageBar } from '../components/StorageUsageBar';
 import {
   ApiError,
   getFileDownloadUrl,
   getRoomDetails,
   updateRoomFile,
-  updateRoomSettings,
   uploadRoomFiles,
   type RoomDetailsResponse,
   type RoomFileItem,
 } from '../services/api';
 import { clearFolderToken, getFolderToken } from '../services/folderSession';
 import {
-  MAX_MULTIPART_PAYLOAD_BYTES,
   formatTimestamp,
+  validateClientUploadFiles,
 } from '../utils/storageQuota';
 
 export interface RoomPageProps {
@@ -62,20 +57,6 @@ export function RoomPage({
     () => new Set(),
   );
 
-  // Room settings state (OWNER only)
-  const [settingsDesc, setSettingsDesc] = useState('');
-  const [settingsSearchable, setSettingsSearchable] = useState(false);
-  const [settingsPassword, setSettingsPassword] = useState('');
-  const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-  const [settingsNotice, setSettingsNotice] = useState<string | null>(null);
-
-  const syncSettingsFromRoom = useCallback((nextRoom: RoomDetailsResponse) => {
-    setSettingsDesc(nextRoom.description);
-    setSettingsSearchable(nextRoom.isSearchable);
-    setSettingsPassword('');
-  }, []);
-
   const redirectToSearchUnlock = useCallback(
     (notice: string) => {
       if (name) {
@@ -107,7 +88,6 @@ export function RoomPage({
       try {
         const data = await getRoomDetails(name, guestToken);
         setRoom(data);
-        syncSettingsFromRoom(data);
       } catch (err) {
         if (err instanceof ApiError) {
           if (err.status === 403) {
@@ -129,7 +109,7 @@ export function RoomPage({
         setLoading(false);
       }
     },
-    [name, redirectToSearchUnlock, syncSettingsFromRoom],
+    [name, redirectToSearchUnlock],
   );
 
   useEffect(() => {
@@ -158,49 +138,15 @@ export function RoomPage({
       return;
     }
 
-    if (pendingFiles.length < 1 || pendingFiles.length > MAX_FILES_PER_UPLOAD) {
-      setUploadError(`Select between 1 and ${MAX_FILES_PER_UPLOAD} files.`);
-      return;
-    }
-    const emptyFile = pendingFiles.find((file) => file.size === 0);
-    if (emptyFile) {
-      setUploadError(`File "${emptyFile.name}" is empty (0 bytes).`);
-      return;
-    }
-    const oversizeFile = pendingFiles.find(
-      (file) => file.size > MAX_FILE_SIZE_BYTES,
-    );
-    if (oversizeFile) {
-      setUploadError(
-        `File "${oversizeFile.name}" exceeds the 10 MB per-file limit.`,
-      );
-      return;
-    }
-
-    const incomingBytes = pendingFiles.reduce((sum, f) => sum + f.size, 0);
-    if (incomingBytes > MAX_MULTIPART_PAYLOAD_BYTES) {
-      setUploadError(
-        `Selected files total ${formatBytes(incomingBytes)}, exceeding the 30 MB per-request limit.`,
-      );
-      return;
-    }
-
-    const remainingSlots = Math.max(0, room.maxFileCount - room.fileCount);
-    if (pendingFiles.length > remainingSlots) {
-      setUploadError(
-        `Room file limit exceeded: ${remainingSlots} file slot(s) remaining out of ${room.maxFileCount}.`,
-      );
-      return;
-    }
-
-    const remainingBytes = Math.max(
-      0,
-      room.maxStorageBytes - room.usedStorageBytes,
-    );
-    if (incomingBytes > remainingBytes) {
-      setUploadError(
-        `Upload (${formatBytes(incomingBytes)}) exceeds remaining room storage quota (${formatBytes(remainingBytes)} free of ${formatBytes(room.maxStorageBytes)}).`,
-      );
+    const validationError = validateClientUploadFiles(pendingFiles, {
+      minFiles: 1,
+      currentFileCount: room.fileCount,
+      maxFileCount: room.maxFileCount,
+      currentUsedBytes: room.usedStorageBytes,
+      maxStorageBytes: room.maxStorageBytes,
+    });
+    if (validationError) {
+      setUploadError(validationError);
       return;
     }
 
@@ -315,58 +261,6 @@ export function RoomPage({
         next.delete(file.id);
         return next;
       });
-    }
-  };
-
-  const handleSaveSettings = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!room) {
-      return;
-    }
-    if (
-      settingsSearchable &&
-      !room.isSearchable &&
-      settingsPassword.length < 4
-    ) {
-      setSettingsError(
-        'Enabling Searchable access requires a Guest Password of at least 4 characters.',
-      );
-      return;
-    }
-    if (
-      settingsSearchable &&
-      settingsPassword.length > 0 &&
-      settingsPassword.length < 4
-    ) {
-      setSettingsError('Guest Password must be at least 4 characters.');
-      return;
-    }
-
-    setSavingSettings(true);
-    setSettingsError(null);
-    setSettingsNotice(null);
-    try {
-      const payload: {
-        description: string;
-        isSearchable: boolean;
-        password?: string;
-      } = {
-        description: settingsDesc.trim(),
-        isSearchable: settingsSearchable,
-      };
-      if (settingsSearchable && settingsPassword.length >= 4) {
-        payload.password = settingsPassword;
-      }
-      await updateRoomSettings(room.name, payload);
-      setSettingsPassword('');
-      setSettingsNotice('Room settings updated.');
-      await loadRoom(true);
-    } catch (err) {
-      setSettingsError(
-        err instanceof Error ? err.message : 'Failed to save room settings.',
-      );
-    } finally {
-      setSavingSettings(false);
     }
   };
 
@@ -642,99 +536,20 @@ export function RoomPage({
           accessType={room.accessType}
           members={room.members}
           onChanged={() => loadRoom(true)}
-          onLeftRoom={() => navigate('/', { replace: true })}
+          onLeftRoom={() => {
+            clearFolderToken(room.name);
+            navigate('/', { replace: true });
+          }}
         />
       )}
 
       {isOwner && (
-        <div className="workspace-section">
-          <h2>Room settings</h2>
-          <form className="upload-form" onSubmit={handleSaveSettings} noValidate>
-            <div className="form-field">
-              <label htmlFor="settings-description">Room description</label>
-              <textarea
-                id="settings-description"
-                rows={2}
-                maxLength={500}
-                value={settingsDesc}
-                onChange={(e) => setSettingsDesc(e.target.value)}
-                disabled={savingSettings}
-              />
-            </div>
-
-            <div className="form-field">
-              <span className="field-label">Visibility</span>
-              <div
-                className="visibility-toggle"
-                role="radiogroup"
-                aria-label="Room visibility settings"
-              >
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={!settingsSearchable}
-                  className={`ttl-option${!settingsSearchable ? ' active' : ''}`}
-                  onClick={() => setSettingsSearchable(false)}
-                  disabled={savingSettings}
-                >
-                  <strong>Private</strong>
-                  <span className="option-sub">Hidden from search</span>
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={settingsSearchable}
-                  className={`ttl-option${settingsSearchable ? ' active' : ''}`}
-                  onClick={() => setSettingsSearchable(true)}
-                  disabled={savingSettings}
-                >
-                  <strong>Searchable</strong>
-                  <span className="option-sub">Guest Password unlock</span>
-                </button>
-              </div>
-            </div>
-
-            {settingsSearchable && (
-              <div className="form-field">
-                <label htmlFor="settings-password">
-                  {room.isSearchable
-                    ? 'New Guest Password (leave blank to keep current)'
-                    : 'Guest Password (required)'}
-                </label>
-                <input
-                  id="settings-password"
-                  type="password"
-                  value={settingsPassword}
-                  onChange={(e) => setSettingsPassword(e.target.value)}
-                  placeholder="At least 4 characters"
-                  autoComplete="new-password"
-                  disabled={savingSettings}
-                />
-              </div>
-            )}
-
-            {settingsError && (
-              <div className="alert error" role="alert">
-                {settingsError}
-              </div>
-            )}
-            {settingsNotice && (
-              <div className="alert info" role="status">
-                {settingsNotice}
-              </div>
-            )}
-
-            <div className="form-actions">
-              <button
-                type="submit"
-                className="btn-primary btn-compact"
-                disabled={savingSettings}
-              >
-                {savingSettings ? 'Saving...' : 'Save settings'}
-              </button>
-            </div>
-          </form>
-        </div>
+        <RoomSettingsPanel
+          roomName={room.name}
+          initialDescription={room.description}
+          initialSearchable={room.isSearchable}
+          onUpdated={() => loadRoom(true)}
+        />
       )}
 
       <div className="form-actions" style={{ marginTop: '1.25rem' }}>
