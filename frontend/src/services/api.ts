@@ -461,21 +461,18 @@ export function verifyFolderPassword(
 export function getRoomDetails(
   name: string,
   roomAccessToken?: string | null,
-  options?: { silentRefresh?: boolean },
 ): Promise<RoomDetailsResponse> {
-  const query = options?.silentRefresh ? '?refresh=1' : '';
   return requestJson<RoomDetailsResponse>(
-    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}${query}`,
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}`,
     { headers: buildRoomHeaders(roomAccessToken) },
   );
 }
 
 export function getRoomActivities(
   name: string,
-  limit = 100,
 ): Promise<RoomActivitiesResponse> {
   return requestJson<RoomActivitiesResponse>(
-    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/activities?limit=${limit}`,
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(name)}/activities`,
     { headers: buildUserAuthHeaders() },
   );
 }

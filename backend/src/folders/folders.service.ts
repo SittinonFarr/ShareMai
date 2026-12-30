@@ -17,7 +17,7 @@ import { DataSource, In, Repository } from 'typeorm';
 import {
   ActivitiesService,
   FolderActivitiesResult,
-  TrackableFolderRef,
+  toTrackableFolderRef,
 } from '../activities/activities.service';
 import {
   BCRYPT_COST,
@@ -161,21 +161,6 @@ export interface UpdateRoomResult {
   isSearchable: boolean;
   trackActivity: boolean;
   updatedAt: string;
-}
-
-function toTrackableFolderRef(
-  folder: Pick<FolderEntity, 'id' | 'name' | 'ownerId' | 'trackActivity'> & {
-    owner?: { email?: string | null } | null;
-  },
-  fallbackOwnerEmail?: string,
-): TrackableFolderRef {
-  return {
-    id: folder.id,
-    name: folder.name,
-    ownerId: folder.ownerId,
-    ownerEmail: folder.owner?.email ?? fallbackOwnerEmail ?? null,
-    trackActivity: Boolean(folder.trackActivity),
-  };
 }
 
 interface ParsedInitialMember {
@@ -417,16 +402,18 @@ export class FoldersService {
 
     const folderId = randomUUID();
     const uploadedKeys: string[] = [];
+    let preparedFiles: Awaited<ReturnType<typeof uploadRoomFileBatch>>;
+    let savedFolder: FolderEntity;
 
     try {
-      const preparedFiles = await uploadRoomFileBatch(
+      preparedFiles = await uploadRoomFileBatch(
         this.storageProvider,
         folderId,
         validatedFiles,
         uploadedKeys,
       );
 
-      const savedFolder = await this.dataSource.transaction(async (manager) => {
+      savedFolder = await this.dataSource.transaction(async (manager) => {
         const folder = manager.create(FolderEntity, {
           id: folderId,
           name: dto.name,
@@ -469,12 +456,18 @@ export class FoldersService {
 
         return persistedFolder;
       });
+    } catch (error) {
+      await rollbackUploadedKeys(this.storageProvider, uploadedKeys);
 
-      const usedStorageBytes = preparedFiles.reduce(
-        (sum, item) => sum + item.sizeBytes,
-        0,
-      );
+      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
+        throw new ConflictException('Room name is already in use');
+      }
 
+      throw error;
+    }
+
+    // Post-commit side effects run OUTSIDE storage rollback scope so committed objects are never orphaned/deleted.
+    try {
       if (initialMembers.length > 0) {
         await this.notificationsService.createManyNotifications(
           initialMembers.map((member) => ({
@@ -523,29 +516,34 @@ export class FoldersService {
           },
         });
       }
-
-      return {
-        id: savedFolder.id,
-        name: savedFolder.name,
-        description: savedFolder.description,
-        isSearchable: savedFolder.isSearchable,
-        trackActivity: Boolean(savedFolder.trackActivity),
-        role: 'OWNER',
-        fileCount: preparedFiles.length,
-        usedStorageBytes,
-        maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
-        memberCount: initialMembers.length,
-        createdAt: new Date(savedFolder.createdAt).toISOString(),
-      };
-    } catch (error) {
-      await rollbackUploadedKeys(this.storageProvider, uploadedKeys);
-
-      if (getPgErrorCode(error) === PG_UNIQUE_VIOLATION) {
-        throw new ConflictException('Room name is already in use');
-      }
-
-      throw error;
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-commit activity/notification write failed for room ${savedFolder.id}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
     }
+
+    const usedStorageBytes = preparedFiles.reduce(
+      (sum, item) => sum + item.sizeBytes,
+      0,
+    );
+
+    return {
+      id: savedFolder.id,
+      name: savedFolder.name,
+      description: savedFolder.description,
+      isSearchable: savedFolder.isSearchable,
+      trackActivity: Boolean(savedFolder.trackActivity),
+      role: 'OWNER',
+      fileCount: preparedFiles.length,
+      usedStorageBytes,
+      maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
+      memberCount: initialMembers.length,
+      createdAt: new Date(savedFolder.createdAt).toISOString(),
+    };
   }
 
   async checkFolderExists(
@@ -619,7 +617,7 @@ export class FoldersService {
     const trackableFolder = toTrackableFolderRef(folder);
     const passwordMatch = await bcrypt.compare(password, folder.passwordHash);
     if (!passwordMatch) {
-      emitSecurityEvent(this.logger, {
+      emitSecurityEvent(FoldersService.name, {
         event: 'ACCESS_DENIED',
         reason: 'INVALID_GUEST_PASSWORD',
         folderId: folder.id,
@@ -667,8 +665,8 @@ export class FoldersService {
 
   async getRoomDetails(
     access: RoomAccessContext,
-    actor?: AuthenticatedUser,
-    options?: { ipAddress?: string | null; skipViewLog?: boolean },
+    actor: AuthenticatedUser,
+    ipAddress: string | null = null,
   ): Promise<RoomDetailsResult> {
     const folder = access.folder;
 
@@ -692,18 +690,16 @@ export class FoldersService {
       0,
     );
 
-    if (actor && !options?.skipViewLog) {
-      await this.activitiesService.recordActivity(toTrackableFolderRef(folder), {
-        action: 'ROOM_VIEWED',
-        actorUserId: actor.userId,
-        actorEmail: actor.email,
-        ipAddress: options?.ipAddress ?? null,
-        metadata: {
-          role: access.role,
-          accessType: access.accessType,
-        },
-      });
-    }
+    await this.activitiesService.recordActivity(toTrackableFolderRef(folder), {
+      action: 'ROOM_VIEWED',
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      ipAddress,
+      metadata: {
+        role: access.role,
+        accessType: access.accessType,
+      },
+    });
 
     return {
       id: folder.id,
@@ -727,9 +723,8 @@ export class FoldersService {
 
   async listRoomActivities(
     access: RoomAccessContext,
-    limit?: number,
   ): Promise<FolderActivitiesResult> {
-    return this.activitiesService.listFolderActivities(access.folder, limit);
+    return this.activitiesService.listFolderActivities(access.folder);
   }
 
   async updateRoomSettings(

@@ -20,6 +20,7 @@ import { FilesInterceptor } from '@nestjs/platform-express';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { createReadStream } from 'node:fs';
+import { toTrackableFolderRef } from '../activities/activities.service';
 import {
   MAX_FILES_PER_UPLOAD,
   MAX_FILE_SIZE_BYTES,
@@ -61,7 +62,7 @@ export class FilesController {
     @UploadedFiles() files: Express.Multer.File[] | undefined,
   ): Promise<UploadRoomFilesResult> {
     return this.filesService.uploadRoomFiles(
-      req.roomAccess!.folder,
+      toTrackableFolderRef(req.roomAccess!.folder),
       req.user!,
       files,
       extractClientIp(req),
@@ -81,7 +82,7 @@ export class FilesController {
     @Req() req: RequestWithRoomAccess,
   ): Promise<RoomFileItem> {
     return this.filesService.updateFileMetadata(
-      req.roomAccess!.folder,
+      toTrackableFolderRef(req.roomAccess!.folder),
       req.user!,
       fileId,
       dto,
@@ -100,7 +101,7 @@ export class FilesController {
     @Req() req: RequestWithRoomAccess,
   ): Promise<DownloadUrlResult> {
     return this.filesService.createDownloadUrl(
-      req.roomAccess!.folder,
+      toTrackableFolderRef(req.roomAccess!.folder),
       req.user!,
       fileId,
       extractClientIp(req),

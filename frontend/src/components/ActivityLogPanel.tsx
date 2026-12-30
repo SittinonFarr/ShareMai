@@ -3,7 +3,7 @@ import { getRoomActivities, type FolderActivityItem } from '../services/api';
 import {
   formatActivityActionLabel,
   formatActivityDetail,
-} from '../utils/inboxPolling';
+} from '../utils/activityFormatting';
 import { formatTimestamp } from '../utils/storageQuota';
 
 interface ActivityLogPanelProps {

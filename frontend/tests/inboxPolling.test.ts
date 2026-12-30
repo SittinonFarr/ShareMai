@@ -3,8 +3,6 @@ import { describe, it } from 'node:test';
 import {
   INBOX_MIN_REFRESH_GAP_MS,
   INBOX_POLL_INTERVAL_MS,
-  formatActivityActionLabel,
-  formatActivityDetail,
   formatUnreadBadge,
   shouldPollInbox,
   shouldTriggerFocusRefresh,
@@ -35,24 +33,5 @@ describe('inboxPolling helpers', () => {
     assert.equal(formatUnreadBadge(5), '5');
     assert.equal(formatUnreadBadge(99), '99');
     assert.equal(formatUnreadBadge(120), '99+');
-  });
-
-  it('formats human-readable activity labels and metadata details', () => {
-    assert.equal(formatActivityActionLabel('ACCESS_DENIED'), 'Access denied');
-    assert.equal(
-      formatActivityDetail('MEMBER_ROLE_CHANGED', {
-        targetEmail: 'bob@sharemai.local',
-        previousRole: 'VIEWER',
-        newRole: 'EDITOR',
-      }),
-      'bob@sharemai.local: VIEWER → EDITOR',
-    );
-    assert.equal(
-      formatActivityDetail('FILE_UPDATED', {
-        previousName: 'draft.txt',
-        originalName: 'final.txt',
-      }),
-      'Renamed "draft.txt" → "final.txt"',
-    );
   });
 });

@@ -1,5 +1,3 @@
-import { Logger } from '@nestjs/common';
-
 export type SecurityLogEvent =
   | 'ACCESS_DENIED'
   | 'FILE_QUARANTINED'
@@ -16,9 +14,20 @@ export interface SecurityEventPayload {
   [key: string]: unknown;
 }
 
+/**
+ * Emits a pure single-line JSON log entry directly to stderr so Cloud Run
+ * ingests it as structured `jsonPayload` (matching Cloud Monitoring filters
+ * such as `jsonPayload.event="ACCESS_DENIED"`).
+ */
 export function emitSecurityEvent(
-  logger: Logger,
+  context: string,
   payload: SecurityEventPayload,
 ): void {
-  logger.warn(JSON.stringify(payload));
+  const entry = {
+    severity: 'WARNING',
+    context,
+    timestamp: new Date().toISOString(),
+    ...payload,
+  };
+  console.warn(JSON.stringify(entry));
 }

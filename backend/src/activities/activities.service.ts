@@ -18,6 +18,21 @@ export interface TrackableFolderRef {
   trackActivity: boolean;
 }
 
+export function toTrackableFolderRef(
+  folder: Pick<FolderEntity, 'id' | 'name' | 'ownerId' | 'trackActivity'> & {
+    owner?: { email?: string | null } | null;
+  },
+  fallbackOwnerEmail?: string,
+): TrackableFolderRef {
+  return {
+    id: folder.id,
+    name: folder.name,
+    ownerId: folder.ownerId,
+    ownerEmail: folder.owner?.email ?? fallbackOwnerEmail ?? null,
+    trackActivity: Boolean(folder.trackActivity),
+  };
+}
+
 export interface RecordActivityInput {
   action: ActivityAction;
   actorUserId?: string | null;

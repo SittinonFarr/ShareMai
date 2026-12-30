@@ -1,7 +1,6 @@
 import {
   ExecutionContext,
   ForbiddenException,
-  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -306,9 +305,9 @@ describe('RoomAccessGuard', () => {
     }
   });
 
-  it('emits structured ACCESS_DENIED logs on cross-room token and insufficient role failures', async () => {
+  it('emits structured ACCESS_DENIED JSON logs on cross-room token failures', async () => {
     const warnSpy = jest
-      .spyOn(Logger.prototype, 'warn')
+      .spyOn(console, 'warn')
       .mockImplementation(() => undefined);
 
     try {
@@ -347,6 +346,8 @@ describe('RoomAccessGuard', () => {
         warnSpy.mock.calls[warnSpy.mock.calls.length - 1][0] as string,
       ) as Record<string, unknown>;
       expect(logPayload).toMatchObject({
+        severity: 'WARNING',
+        context: 'RoomAccessGuard',
         event: 'ACCESS_DENIED',
         reason: 'CROSS_ROOM_TOKEN_DENIED',
         folderName: 'room_a',

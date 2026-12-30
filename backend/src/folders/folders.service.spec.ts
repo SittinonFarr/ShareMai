@@ -308,6 +308,28 @@ describe('FoldersService', () => {
       expect(storageProvider.deleteObjects).toHaveBeenCalledTimes(1);
       expect(storageProvider.deleteObjects.mock.calls[0][0]).toHaveLength(2);
     });
+
+    it('does NOT delete already-committed storage objects if post-commit notification/activity write fails', async () => {
+      notificationsService.createManyNotifications.mockRejectedValueOnce(
+        new Error('notification store down'),
+      );
+
+      const result = await service.createFolder(
+        ownerUser,
+        {
+          name: 'post_commit_safe',
+          isSearchable: false,
+          members: JSON.stringify([
+            { email: 'bob@sharemai.local', role: 'VIEWER' },
+          ]),
+        },
+        [makeFile('keep-me.txt', 'data')],
+      );
+
+      expect(result.name).toBe('post_commit_safe');
+      expect(storageProvider.upload).toHaveBeenCalledTimes(1);
+      expect(storageProvider.deleteObjects).not.toHaveBeenCalled();
+    });
   });
 
   describe('checkFolderExists & verifyFolderPassword', () => {

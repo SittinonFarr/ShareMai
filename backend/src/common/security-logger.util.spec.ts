@@ -1,4 +1,3 @@
-import { Logger } from '@nestjs/common';
 import { extractClientIp } from './request-ip.util';
 import { emitSecurityEvent } from './security-logger.util';
 
@@ -28,34 +27,41 @@ describe('request-ip & security-logger utilities', () => {
   });
 
   describe('emitSecurityEvent', () => {
-    it('logs structured JSON with event ACCESS_DENIED via warn', () => {
-      const warnSpy = jest.fn();
-      const fakeLogger = { warn: warnSpy } as unknown as Logger;
+    it('writes a pure single-line JSON payload with severity WARNING and event ACCESS_DENIED for Cloud Logging jsonPayload', () => {
+      const warnSpy = jest
+        .spyOn(console, 'warn')
+        .mockImplementation(() => undefined);
 
-      emitSecurityEvent(fakeLogger, {
-        event: 'ACCESS_DENIED',
-        reason: 'INVALID_GUEST_PASSWORD',
-        folderId: 'f-1',
-        folderName: 'team_room',
-        userId: 'u-1',
-        actorEmail: 'guest@sharemai.local',
-        ipAddress: '203.0.113.10',
-      });
+      try {
+        emitSecurityEvent('FoldersService', {
+          event: 'ACCESS_DENIED',
+          reason: 'INVALID_GUEST_PASSWORD',
+          folderId: 'f-1',
+          folderName: 'team_room',
+          userId: 'u-1',
+          actorEmail: 'guest@sharemai.local',
+          ipAddress: '203.0.113.10',
+        });
 
-      expect(warnSpy).toHaveBeenCalledTimes(1);
-      const parsed = JSON.parse(warnSpy.mock.calls[0][0] as string) as Record<
-        string,
-        unknown
-      >;
-      expect(parsed).toMatchObject({
-        event: 'ACCESS_DENIED',
-        reason: 'INVALID_GUEST_PASSWORD',
-        folderId: 'f-1',
-        folderName: 'team_room',
-        userId: 'u-1',
-        actorEmail: 'guest@sharemai.local',
-        ipAddress: '203.0.113.10',
-      });
+        expect(warnSpy).toHaveBeenCalledTimes(1);
+        const raw = warnSpy.mock.calls[0][0] as string;
+        expect(raw.startsWith('{')).toBe(true);
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        expect(parsed).toMatchObject({
+          severity: 'WARNING',
+          context: 'FoldersService',
+          event: 'ACCESS_DENIED',
+          reason: 'INVALID_GUEST_PASSWORD',
+          folderId: 'f-1',
+          folderName: 'team_room',
+          userId: 'u-1',
+          actorEmail: 'guest@sharemai.local',
+          ipAddress: '203.0.113.10',
+        });
+        expect(typeof parsed.timestamp).toBe('string');
+      } finally {
+        warnSpy.mockRestore();
+      }
     });
   });
 });

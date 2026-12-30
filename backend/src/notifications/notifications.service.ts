@@ -72,16 +72,9 @@ export class NotificationsService {
   async createNotification(
     input: CreateNotificationInput,
   ): Promise<NotificationItem> {
-    const entity = this.notificationRepository.create({
-      recipientEmail: normalizeEmail(input.recipientEmail),
-      folderId: input.folderId ?? null,
-      folderName: input.folderName ?? null,
-      type: input.type,
-      title: input.title.trim().slice(0, MAX_TITLE_LENGTH),
-      message: input.message.trim().slice(0, MAX_MESSAGE_LENGTH),
-      isRead: false,
-    });
-    const saved = await this.notificationRepository.save(entity);
+    const saved = await this.notificationRepository.save(
+      this.buildNotificationEntity(input),
+    );
     return toNotificationItem(saved);
   }
 
@@ -91,18 +84,22 @@ export class NotificationsService {
     if (inputs.length === 0) {
       return;
     }
-    const entities = inputs.map((input) =>
-      this.notificationRepository.create({
-        recipientEmail: normalizeEmail(input.recipientEmail),
-        folderId: input.folderId ?? null,
-        folderName: input.folderName ?? null,
-        type: input.type,
-        title: input.title.trim().slice(0, MAX_TITLE_LENGTH),
-        message: input.message.trim().slice(0, MAX_MESSAGE_LENGTH),
-        isRead: false,
-      }),
-    );
+    const entities = inputs.map((input) => this.buildNotificationEntity(input));
     await this.notificationRepository.save(entities);
+  }
+
+  private buildNotificationEntity(
+    input: CreateNotificationInput,
+  ): NotificationEntity {
+    return this.notificationRepository.create({
+      recipientEmail: normalizeEmail(input.recipientEmail),
+      folderId: input.folderId ?? null,
+      folderName: input.folderName ?? null,
+      type: input.type,
+      title: input.title.trim().slice(0, MAX_TITLE_LENGTH),
+      message: input.message.trim().slice(0, MAX_MESSAGE_LENGTH),
+      isRead: false,
+    });
   }
 
   async listForUser(

@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -39,7 +40,6 @@ import {
 } from '../common/storage-quota.util';
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
-import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
 import { resolveSafeLocalPath } from '../storage/local-path.util';
 import {
@@ -79,31 +79,10 @@ interface RoomUsageRow {
   used_storage_bytes: number | string;
 }
 
-type FileRoomContext =
-  | string
-  | (Pick<FolderEntity, 'id' | 'name' | 'ownerId' | 'trackActivity'> & {
-      owner?: { email?: string | null } | null;
-    });
-
-function resolveFolderId(room: FileRoomContext): string {
-  return typeof room === 'string' ? room : room.id;
-}
-
-function toTrackableRoom(room: FileRoomContext): TrackableFolderRef | null {
-  if (typeof room === 'string') {
-    return null;
-  }
-  return {
-    id: room.id,
-    name: room.name,
-    ownerId: room.ownerId,
-    ownerEmail: room.owner?.email ?? null,
-    trackActivity: Boolean(room.trackActivity),
-  };
-}
-
 @Injectable()
 export class FilesService {
+  private readonly logger = new Logger(FilesService.name);
+
   constructor(
     private readonly dataSource: DataSource,
     @InjectRepository(FileEntity)
@@ -118,12 +97,12 @@ export class FilesService {
   ) {}
 
   async uploadRoomFiles(
-    room: FileRoomContext,
+    room: TrackableFolderRef,
     user: AuthenticatedUser,
     files: Express.Multer.File[] | undefined,
     ipAddress: string | null = null,
   ): Promise<UploadRoomFilesResult> {
-    const folderId = resolveFolderId(room);
+    const folderId = room.id;
     const validatedFiles = validateUploadFiles(files, { minFiles: 1 });
 
     // Pre-flight quota check BEFORE writing any objects to storage
@@ -135,6 +114,9 @@ export class FilesService {
     });
 
     const uploadedKeys: string[] = [];
+    let savedFiles: FileEntity[];
+    let totalFileCount: number;
+    let totalUsedStorageBytes: number;
 
     try {
       const preparedFiles = await uploadRoomFileBatch(
@@ -144,8 +126,8 @@ export class FilesService {
         uploadedKeys,
       );
 
-      const { savedFiles, totalFileCount, totalUsedStorageBytes } =
-        await this.dataSource.transaction(async (manager) => {
+      const persistedResult = await this.dataSource.transaction(
+        async (manager) => {
           // Serialize concurrent uploads to the same room so quota caps cannot race
           const lockedRows = (await manager.query(
             'SELECT "id" FROM "folders" WHERE "id" = $1 FOR UPDATE',
@@ -186,61 +168,73 @@ export class FilesService {
             totalFileCount: currentUsage.fileCount + preparedFiles.length,
             totalUsedStorageBytes: currentUsage.usedStorageBytes + addedBytes,
           };
-        });
-
-      const uploader = await this.userRepository.findOne({
-        where: { id: user.userId },
-      });
-      const uploaderProfile: UserProfile = uploader
-        ? toUserProfile(uploader)
-        : {
-            id: user.userId,
-            email: user.email,
-            displayName: user.email.split('@')[0] || 'User',
-            avatarUrl: null,
-          };
-
-      const trackableRoom = toTrackableRoom(room);
-      if (trackableRoom) {
-        for (const entity of savedFiles) {
-          await this.activitiesService.recordActivity(trackableRoom, {
-            action: 'FILE_UPLOADED',
-            actorUserId: user.userId,
-            actorEmail: user.email,
-            fileId: entity.id,
-            ipAddress,
-            metadata: {
-              fileName: entity.originalName,
-              sizeBytes: entity.sizeBytes,
-              mimeType: entity.mimeType,
-            },
-          });
-        }
-      }
-
-      return {
-        files: savedFiles.map((entity) =>
-          toRoomFileItem(entity, uploaderProfile),
-        ),
-        fileCount: totalFileCount,
-        maxFileCount: MAX_ACTIVE_FILES_PER_ROOM,
-        usedStorageBytes: totalUsedStorageBytes,
-        maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
-      };
+        },
+      );
+      savedFiles = persistedResult.savedFiles;
+      totalFileCount = persistedResult.totalFileCount;
+      totalUsedStorageBytes = persistedResult.totalUsedStorageBytes;
     } catch (error) {
       await rollbackUploadedKeys(this.storageProvider, uploadedKeys);
       throw error;
     }
+
+    const uploader = await this.userRepository.findOne({
+      where: { id: user.userId },
+    });
+    const uploaderProfile: UserProfile = uploader
+      ? toUserProfile(uploader)
+      : {
+          id: user.userId,
+          email: user.email,
+          displayName: user.email.split('@')[0] || 'User',
+          avatarUrl: null,
+        };
+
+    // Post-commit activity writes run OUTSIDE storage rollback scope.
+    try {
+      for (const entity of savedFiles) {
+        await this.activitiesService.recordActivity(room, {
+          action: 'FILE_UPLOADED',
+          actorUserId: user.userId,
+          actorEmail: user.email,
+          fileId: entity.id,
+          ipAddress,
+          metadata: {
+            fileName: entity.originalName,
+            sizeBytes: entity.sizeBytes,
+            mimeType: entity.mimeType,
+          },
+        });
+      }
+    } catch (sideEffectError) {
+      this.logger.error(
+        `Post-commit file upload activity write failed for room ${folderId}: ${
+          sideEffectError instanceof Error
+            ? sideEffectError.message
+            : String(sideEffectError)
+        }`,
+      );
+    }
+
+    return {
+      files: savedFiles.map((entity) =>
+        toRoomFileItem(entity, uploaderProfile),
+      ),
+      fileCount: totalFileCount,
+      maxFileCount: MAX_ACTIVE_FILES_PER_ROOM,
+      usedStorageBytes: totalUsedStorageBytes,
+      maxStorageBytes: MAX_ROOM_STORAGE_BYTES,
+    };
   }
 
   async updateFileMetadata(
-    room: FileRoomContext,
+    room: TrackableFolderRef,
     actor: AuthenticatedUser,
     fileId: string,
     dto: UpdateFileDto,
     ipAddress: string | null = null,
   ): Promise<RoomFileItem> {
-    const folderId = resolveFolderId(room);
+    const folderId = room.id;
     if (dto.originalName === undefined && dto.description === undefined) {
       throw new BadRequestException(
         'At least one of originalName or description must be provided',
@@ -266,32 +260,29 @@ export class FilesService {
     const saved = await this.fileRepository.save(file);
     saved.uploadedByUser = file.uploadedByUser;
 
-    const trackableRoom = toTrackableRoom(room);
-    if (trackableRoom) {
-      await this.activitiesService.recordActivity(trackableRoom, {
-        action: 'FILE_UPDATED',
-        actorUserId: actor.userId,
-        actorEmail: actor.email,
-        fileId: saved.id,
-        ipAddress,
-        metadata: {
-          previousName,
-          originalName: saved.originalName,
-          descriptionUpdated: dto.description !== undefined,
-        },
-      });
-    }
+    await this.activitiesService.recordActivity(room, {
+      action: 'FILE_UPDATED',
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      fileId: saved.id,
+      ipAddress,
+      metadata: {
+        previousName,
+        originalName: saved.originalName,
+        descriptionUpdated: dto.description !== undefined,
+      },
+    });
 
     return toRoomFileItem(saved);
   }
 
   async createDownloadUrl(
-    room: FileRoomContext,
+    room: TrackableFolderRef,
     actor: AuthenticatedUser,
     fileId: string,
     ipAddress: string | null = null,
   ): Promise<DownloadUrlResult> {
-    const folderId = resolveFolderId(room);
+    const folderId = room.id;
     const file = await this.fileRepository.findOne({
       where: { id: fileId, folderId },
     });
@@ -306,20 +297,17 @@ export class FilesService {
       DOWNLOAD_URL_EXPIRES_IN_SECONDS,
     );
 
-    const trackableRoom = toTrackableRoom(room);
-    if (trackableRoom) {
-      await this.activitiesService.recordActivity(trackableRoom, {
-        action: 'FILE_DOWNLOADED',
-        actorUserId: actor.userId,
-        actorEmail: actor.email,
-        fileId: file.id,
-        ipAddress,
-        metadata: {
-          fileName: file.originalName,
-          sizeBytes: file.sizeBytes,
-        },
-      });
-    }
+    await this.activitiesService.recordActivity(room, {
+      action: 'FILE_DOWNLOADED',
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      fileId: file.id,
+      ipAddress,
+      metadata: {
+        fileName: file.originalName,
+        sizeBytes: file.sizeBytes,
+      },
+    });
 
     return {
       downloadUrl,

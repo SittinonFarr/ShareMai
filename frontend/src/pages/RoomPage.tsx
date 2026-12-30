@@ -89,9 +89,7 @@ export function RoomPage({
 
       const guestToken = getFolderToken(name);
       try {
-        const data = await getRoomDetails(name, guestToken, {
-          silentRefresh: silent,
-        });
+        const data = await getRoomDetails(name, guestToken);
         setRoom(data);
         if (silent) {
           setActivityRefreshKey((prev) => prev + 1);

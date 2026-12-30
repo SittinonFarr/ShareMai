@@ -1,4 +1,4 @@
-import { INestApplication, Logger } from '@nestjs/common';
+import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
@@ -147,7 +147,7 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
 
   it('enforces trackActivity immutability, records full lifecycle activities, restricts log to OWNER, logs ACCESS_DENIED, and delivers Inbox notifications', async () => {
     const warnSpy = jest
-      .spyOn(Logger.prototype, 'warn')
+      .spyOn(console, 'warn')
       .mockImplementation(() => undefined);
 
     try {
@@ -244,9 +244,18 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
       expect(wrongPass.status).toBe(401);
 
       const hasAccessDeniedLog = warnSpy.mock.calls.some((call) => {
+        const raw = String(call[0]);
+        if (!raw.startsWith('{')) {
+          return false;
+        }
         try {
-          const parsed = JSON.parse(String(call[0])) as { event?: string };
-          return parsed.event === 'ACCESS_DENIED';
+          const parsed = JSON.parse(raw) as {
+            severity?: string;
+            event?: string;
+          };
+          return (
+            parsed.severity === 'WARNING' && parsed.event === 'ACCESS_DENIED'
+          );
         } catch {
           return false;
         }

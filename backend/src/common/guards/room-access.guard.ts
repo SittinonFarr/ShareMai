@@ -3,7 +3,6 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
-  Logger,
   NotFoundException,
   SetMetadata,
   UnauthorizedException,
@@ -51,8 +50,6 @@ export interface RequestWithRoomAccess extends RequestWithUserAuth {
 
 @Injectable()
 export class RoomAccessGuard implements CanActivate {
-  private readonly logger = new Logger(RoomAccessGuard.name);
-
   constructor(
     private readonly reflector: Reflector,
     private readonly jwtService: JwtService,
@@ -93,17 +90,14 @@ export class RoomAccessGuard implements CanActivate {
       requiredRoles.length > 0 &&
       !requiredRoles.includes(access.role)
     ) {
-      emitSecurityEvent(this.logger, {
-        event: 'ACCESS_DENIED',
-        reason: 'INSUFFICIENT_ROOM_ROLE',
-        folderId: folder.id,
-        folderName: folder.name,
-        userId: user.userId,
-        actorEmail: user.email,
-        role: access.role,
-        requiredRoles,
-        ipAddress: extractClientIp(request),
-      });
+      this.emitAccessDenied(
+        request,
+        folder,
+        user.userId,
+        user.email,
+        'INSUFFICIENT_ROOM_ROLE',
+        { role: access.role, requiredRoles },
+      );
       throw new ForbiddenException('Insufficient permissions for this room');
     }
 
@@ -143,15 +137,13 @@ export class RoomAccessGuard implements CanActivate {
     }
 
     if (!folder.isSearchable) {
-      emitSecurityEvent(this.logger, {
-        event: 'ACCESS_DENIED',
-        reason: 'PRIVATE_ROOM_ACCESS_DENIED',
-        folderId: folder.id,
-        folderName: folder.name,
+      this.emitAccessDenied(
+        request,
+        folder,
         userId,
-        actorEmail: email,
-        ipAddress: extractClientIp(request),
-      });
+        email,
+        'PRIVATE_ROOM_ACCESS_DENIED',
+      );
       throw new NotFoundException('Room not found');
     }
 
@@ -163,15 +155,13 @@ export class RoomAccessGuard implements CanActivate {
           ? (rawHeader[0] ?? '').trim()
           : '';
     if (!token) {
-      emitSecurityEvent(this.logger, {
-        event: 'ACCESS_DENIED',
-        reason: 'GUEST_TOKEN_MISSING',
-        folderId: folder.id,
-        folderName: folder.name,
+      this.emitAccessDenied(
+        request,
+        folder,
         userId,
-        actorEmail: email,
-        ipAddress: extractClientIp(request),
-      });
+        email,
+        'GUEST_TOKEN_MISSING',
+      );
       throw new ForbiddenException(
         'Guest password unlock is required to access this room',
       );
@@ -181,15 +171,13 @@ export class RoomAccessGuard implements CanActivate {
     try {
       payload = this.jwtService.verify<Partial<RoomGuestJwtPayload>>(token);
     } catch {
-      emitSecurityEvent(this.logger, {
-        event: 'ACCESS_DENIED',
-        reason: 'GUEST_TOKEN_INVALID',
-        folderId: folder.id,
-        folderName: folder.name,
+      this.emitAccessDenied(
+        request,
+        folder,
         userId,
-        actorEmail: email,
-        ipAddress: extractClientIp(request),
-      });
+        email,
+        'GUEST_TOKEN_INVALID',
+      );
       throw new ForbiddenException('Invalid or expired room access token');
     }
 
@@ -202,17 +190,17 @@ export class RoomAccessGuard implements CanActivate {
       payload.role !== 'VIEWER' ||
       payload.pwdVersion !== computePasswordVersion(folder.passwordHash)
     ) {
-      emitSecurityEvent(this.logger, {
-        event: 'ACCESS_DENIED',
-        reason: 'CROSS_ROOM_TOKEN_DENIED',
-        folderId: folder.id,
-        folderName: folder.name,
-        tokenFolderId:
-          typeof payload.folderId === 'string' ? payload.folderId : null,
+      this.emitAccessDenied(
+        request,
+        folder,
         userId,
-        actorEmail: email,
-        ipAddress: extractClientIp(request),
-      });
+        email,
+        'CROSS_ROOM_TOKEN_DENIED',
+        {
+          tokenFolderId:
+            typeof payload.folderId === 'string' ? payload.folderId : null,
+        },
+      );
       throw new ForbiddenException('Room access token is not valid for this room');
     }
 
@@ -222,5 +210,25 @@ export class RoomAccessGuard implements CanActivate {
       accessType: 'guest',
       memberId: null,
     };
+  }
+
+  private emitAccessDenied(
+    request: RequestWithRoomAccess,
+    folder: FolderEntity,
+    userId: string,
+    email: string,
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ): void {
+    emitSecurityEvent(RoomAccessGuard.name, {
+      event: 'ACCESS_DENIED',
+      reason,
+      folderId: folder.id,
+      folderName: folder.name,
+      userId,
+      actorEmail: email,
+      ipAddress: extractClientIp(request),
+      ...extra,
+    });
   }
 }

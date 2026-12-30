@@ -128,11 +128,18 @@ describe('FilesService', () => {
 
   describe('uploadRoomFiles & FinOps quota', () => {
     const user = { userId: 'u1', email: 'alice@sharemai.local' };
+    const untrackedRoom = {
+      id: 'f1',
+      name: 'workspace',
+      ownerId: 'u1',
+      ownerEmail: 'alice@sharemai.local',
+      trackActivity: false,
+    };
 
     it('rejects files > 10 MB with 413 before touching storage', async () => {
       const service = makeService('local');
       await expect(
-        service.uploadRoomFiles('f1', user, [
+        service.uploadRoomFiles(untrackedRoom, user, [
           makeFile('giant.bin', MAX_FILE_SIZE_BYTES + 1),
         ]),
       ).rejects.toThrow(PayloadTooLargeException);
@@ -147,7 +154,9 @@ describe('FilesService', () => {
       const service = makeService('local');
 
       await expect(
-        service.uploadRoomFiles('f1', user, [makeFile('extra.txt', 100)]),
+        service.uploadRoomFiles(untrackedRoom, user, [
+          makeFile('extra.txt', 100),
+        ]),
       ).rejects.toThrow(PayloadTooLargeException);
 
       expect(storageProvider.upload).not.toHaveBeenCalled();
@@ -162,7 +171,9 @@ describe('FilesService', () => {
 
       let caught: unknown;
       try {
-        await service.uploadRoomFiles('f1', user, [makeFile('overflow.bin', 1001)]);
+        await service.uploadRoomFiles(untrackedRoom, user, [
+          makeFile('overflow.bin', 1001),
+        ]);
       } catch (err) {
         caught = err;
       }
@@ -200,7 +211,9 @@ describe('FilesService', () => {
 
       const service = makeService('local');
       await expect(
-        service.uploadRoomFiles('f1', user, [makeFile('raced.bin', 500)]),
+        service.uploadRoomFiles(untrackedRoom, user, [
+          makeFile('raced.bin', 500),
+        ]),
       ).rejects.toThrow(PayloadTooLargeException);
 
       expect(storageProvider.upload).toHaveBeenCalledTimes(1);
@@ -220,7 +233,7 @@ describe('FilesService', () => {
         id: 'f1',
         name: 'audited_room',
         ownerId: 'u1',
-        owner: { email: 'alice@sharemai.local' },
+        ownerEmail: 'alice@sharemai.local',
         trackActivity: true,
       };
 
@@ -280,7 +293,7 @@ describe('FilesService', () => {
         id: 'f1',
         name: 'audited_room',
         ownerId: 'u-owner',
-        owner: { email: 'alice@sharemai.local' },
+        ownerEmail: 'alice@sharemai.local',
         trackActivity: true,
       };
       fileRepo.findOne.mockResolvedValueOnce({

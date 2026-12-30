@@ -9,7 +9,6 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
-  Query,
   Req,
   UploadedFiles,
   UseGuards,
@@ -118,23 +117,20 @@ export class FoldersController {
   @RequireRoomRoles('OWNER')
   async listRoomActivities(
     @Req() req: RequestWithRoomAccess,
-    @Query('limit') limit?: string,
   ): Promise<FolderActivitiesResult> {
-    const parsedLimit = limit ? Number(limit) : undefined;
-    return this.foldersService.listRoomActivities(req.roomAccess!, parsedLimit);
+    return this.foldersService.listRoomActivities(req.roomAccess!);
   }
 
   @Get(':name')
   @UseGuards(UserJwtGuard, RoomAccessGuard)
   async getRoomDetails(
     @Req() req: RequestWithRoomAccess,
-    @Query('refresh') refresh?: string,
   ): Promise<RoomDetailsResult> {
-    const skipViewLog = refresh === 'true' || refresh === '1';
-    return this.foldersService.getRoomDetails(req.roomAccess!, req.user!, {
-      ipAddress: extractClientIp(req),
-      skipViewLog,
-    });
+    return this.foldersService.getRoomDetails(
+      req.roomAccess!,
+      req.user!,
+      extractClientIp(req),
+    );
   }
 
   @Patch(':name')
