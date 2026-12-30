@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { FolderPage } from '../pages/FolderPage';
 import { SearchPage } from '../pages/SearchPage';
 import { UploadPage } from '../pages/UploadPage';
 import { checkHealth } from '../services/api';
+import { getUserInitials } from '../utils/authRedirect';
 import {
   ROUTE_SLOTS,
   extractFolderName,
@@ -25,7 +27,19 @@ function setPanelInert(el: HTMLDivElement | null, inert: boolean) {
 
 export function Layout() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, signOut } = useAuth();
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking');
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
+
+  const handleSignOut = () => {
+    signOut();
+    navigate('/login', { replace: true });
+  };
 
   const activeSlot = getRouteSlot(location.pathname);
   const activeFolderName = extractFolderName(location.pathname);
@@ -160,10 +174,38 @@ export function Layout() {
             </span>
           </div>
 
-          <Link to="/" className="brand" aria-label="ShareMai home">
-            <span className="brand-name">ShareMai</span>
-            <ShareMaiLogo className="brand-logo" size={28} />
-          </Link>
+          <div className="nav-right">
+            {user && (
+              <div className="nav-user" title={user.email}>
+                {user.avatarUrl && !avatarFailed ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.displayName}
+                    className="nav-user-avatar"
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                  />
+                ) : (
+                  <span className="nav-user-initials" aria-hidden="true">
+                    {getUserInitials(user.displayName, user.email)}
+                  </span>
+                )}
+                <span className="nav-user-name">{user.displayName}</span>
+                <button
+                  type="button"
+                  className="nav-signout-btn"
+                  onClick={handleSignOut}
+                >
+                  Sign Out
+                </button>
+              </div>
+            )}
+
+            <Link to="/" className="brand" aria-label="ShareMai home">
+              <span className="brand-name">ShareMai</span>
+              <ShareMaiLogo className="brand-logo" size={28} />
+            </Link>
+          </div>
         </div>
       </header>
 

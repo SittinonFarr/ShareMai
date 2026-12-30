@@ -41,6 +41,7 @@ services:
       GCS_BUCKET_NAME: ""
       JWT_SECRET: ${JWT_SECRET:-change_me_to_a_long_random_secret_min_32_chars}
       CLEANUP_SECRET: ${CLEANUP_SECRET:-change_me_to_a_long_cleanup_secret_min_16_chars}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000}
       ENABLE_LOCAL_CRON: "true"
@@ -59,6 +60,7 @@ services:
       - "5173:5173"
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:3000}
+      VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     volumes:
       - ./frontend/src:/app/src
       - ./frontend/index.html:/app/index.html

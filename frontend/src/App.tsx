@@ -1,17 +1,101 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import {
+  BrowserRouter,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+} from 'react-router-dom';
 import { Layout } from './components/Layout';
+import { WindmillLandscape } from './components/WindmillLandscape';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { LoginPage } from './pages/LoginPage';
+import { buildLoginRedirectUrl } from './utils/authRedirect';
+
+function RequireAuth({ children }: { children: ReactNode }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+
+  if (loading) {
+    return (
+      <div className="app-shell">
+        <WindmillLandscape />
+        <main className="main-content login-main">
+          <section className="card login-card">
+            <p className="card-subtitle">Checking your session...</p>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    const loginUrl = buildLoginRedirectUrl(
+      location.pathname,
+      location.search,
+      location.hash,
+    );
+    return (
+      <Navigate
+        to={loginUrl}
+        state={{ from: `${location.pathname}${location.search}${location.hash}` }}
+        replace
+      />
+    );
+  }
+
+  return <>{children}</>;
+}
 
 export function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Layout />} />
-        <Route path="/search" element={<Layout />} />
-        <Route path="/upload" element={<Layout />} />
-        <Route path="/folder/:name" element={<Layout />} />
-        <Route path="*" element={<Layout />} />
-      </Routes>
-    </BrowserRouter>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/search"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/upload"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/folder/:name"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="*"
+            element={
+              <RequireAuth>
+                <Layout />
+              </RequireAuth>
+            }
+          />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

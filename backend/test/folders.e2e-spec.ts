@@ -9,6 +9,7 @@ import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
 import { MAX_FILE_SIZE_BYTES } from '../src/common/constants';
 import { FolderEntity } from '../src/database/entities/folder.entity';
+import { signInDevUser } from './e2e-auth.helper';
 
 async function listFilesRecursively(dir: string): Promise<string[]> {
   const entries = await fs.readdir(dir, { withFileTypes: true });
@@ -37,6 +38,7 @@ describe('Folders creation (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
+  let userToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
 
@@ -82,11 +84,14 @@ describe('Folders creation (e2e)', () => {
 
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
+    await dataSource.query('DELETE FROM "users"');
+    userToken = await signInDevUser(app);
   }, 15_000);
 
   afterEach(async () => {
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "folders"');
+      await dataSource.query('DELETE FROM "users"');
     }
     if (app) {
       await app.close();
@@ -96,6 +101,7 @@ describe('Folders creation (e2e)', () => {
   it('creates a one-shot folder with bcrypt hash and persists files on disk', async () => {
     const res = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', '  demo-folder_01  ')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5')
@@ -126,6 +132,7 @@ describe('Folders creation (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'too_big_file')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5')
@@ -138,6 +145,7 @@ describe('Folders creation (e2e)', () => {
   it('rejects more than 5 files, 0 files, and 0-byte files', async () => {
     const sixFiles = request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'six_files_test')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5');
@@ -149,6 +157,7 @@ describe('Folders creation (e2e)', () => {
 
     const zeroFilesRes = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'zero_files_test')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5');
@@ -156,6 +165,7 @@ describe('Folders creation (e2e)', () => {
 
     const emptyFileRes = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'empty_file_test')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5')
@@ -167,6 +177,7 @@ describe('Folders creation (e2e)', () => {
     for (const badTtl of ['3', '0', '15', 'abc']) {
       const res = await request(app.getHttpServer())
         .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
         .field('name', 'valid_name')
         .field('password', 'pass1234')
         .field('ttlMinutes', badTtl)
@@ -179,6 +190,7 @@ describe('Folders creation (e2e)', () => {
     for (const badName of ['ab', 'bad name!', 'no/slash']) {
       const res = await request(app.getHttpServer())
         .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
         .field('name', badName)
         .field('password', 'pass1234')
         .field('ttlMinutes', '1')
@@ -188,6 +200,7 @@ describe('Folders creation (e2e)', () => {
 
     const shortPassRes = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'valid_name')
       .field('password', '123')
       .field('ttlMinutes', '1')
@@ -198,6 +211,7 @@ describe('Folders creation (e2e)', () => {
   it('returns 409 for active duplicate name and allows reusing expired name after purge', async () => {
     const first = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'dup_name')
       .field('password', 'pass1234')
       .field('ttlMinutes', '1')
@@ -209,6 +223,7 @@ describe('Folders creation (e2e)', () => {
 
     const activeDup = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'dup_name')
       .field('password', 'pass1234')
       .field('ttlMinutes', '1')
@@ -223,6 +238,7 @@ describe('Folders creation (e2e)', () => {
 
     const reuse = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'dup_name')
       .field('password', 'newpass')
       .field('ttlMinutes', '2')
@@ -242,6 +258,7 @@ describe('Folders creation (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'tx_rollback')
       .field('password', 'pass1234')
       .field('ttlMinutes', '5')
@@ -257,6 +274,7 @@ describe('Folders creation (e2e)', () => {
     for (let i = 1; i <= 5; i++) {
       const res = await request(server)
         .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
         .field('name', `rate_folder_${i}`)
         .field('password', 'pass1234')
         .field('ttlMinutes', '1')
@@ -266,6 +284,7 @@ describe('Folders creation (e2e)', () => {
 
     const blocked = await request(server)
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', 'rate_folder_6')
       .field('password', 'pass1234')
       .field('ttlMinutes', '1')

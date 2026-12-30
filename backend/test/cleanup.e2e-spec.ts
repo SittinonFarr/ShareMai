@@ -14,6 +14,7 @@ import {
   STORAGE_PROVIDER,
   StorageProvider,
 } from '../src/storage/storage.interface';
+import { signInDevUser } from './e2e-auth.helper';
 
 async function clearDirectory(dir: string): Promise<void> {
   const entries = await fs.readdir(dir);
@@ -42,6 +43,7 @@ describe('Internal cleanup (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
+  let userToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
   const cleanupSecret = 'e2e_cleanup_secret_value_for_testing';
@@ -52,6 +54,7 @@ describe('Internal cleanup (e2e)', () => {
   ): Promise<FolderEntity> {
     const req = request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', name)
       .field('password', 'pass1234')
       .field('ttlMinutes', '1');
@@ -110,11 +113,14 @@ describe('Internal cleanup (e2e)', () => {
 
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
+    await dataSource.query('DELETE FROM "users"');
+    userToken = await signInDevUser(app);
   }, 15_000);
 
   afterEach(async () => {
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "folders"');
+      await dataSource.query('DELETE FROM "users"');
     }
     if (app) {
       await app.close();

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { AuthModule } from '../auth/auth.module';
 import { FolderJwtGuard } from '../common/guards/folder-jwt.guard';
 import { FileEntity } from '../database/entities/file.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
@@ -11,6 +12,7 @@ import { FoldersService } from './folders.service';
   imports: [
     TypeOrmModule.forFeature([FolderEntity, FileEntity]),
     StorageModule,
+    AuthModule,
   ],
   controllers: [FoldersController],
   providers: [FoldersService, FolderJwtGuard],

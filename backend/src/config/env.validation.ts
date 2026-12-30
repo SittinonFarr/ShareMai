@@ -17,6 +17,7 @@ export interface EnvConfig extends DatabaseEnvConfig {
   GCS_BUCKET_NAME: string;
   JWT_SECRET: string;
   CLEANUP_SECRET: string;
+  GOOGLE_CLIENT_ID: string;
   FRONTEND_ORIGIN: string;
   PUBLIC_API_URL: string;
   ENABLE_LOCAL_CRON: boolean;
@@ -127,6 +128,12 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
 
   const jwtSecret = requireString(raw, 'JWT_SECRET');
   const cleanupSecret = requireString(raw, 'CLEANUP_SECRET');
+  const googleClientId = readString(raw, 'GOOGLE_CLIENT_ID');
+  if (nodeEnv === 'production' && !googleClientId) {
+    throw new Error(
+      'Missing required environment variable in production: GOOGLE_CLIENT_ID',
+    );
+  }
   const frontendOrigin = requireString(raw, 'FRONTEND_ORIGIN');
   validateUrl(frontendOrigin, 'FRONTEND_ORIGIN');
 
@@ -142,6 +149,7 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
     GCS_BUCKET_NAME: gcsBucketName,
     JWT_SECRET: jwtSecret,
     CLEANUP_SECRET: cleanupSecret,
+    GOOGLE_CLIENT_ID: googleClientId,
     FRONTEND_ORIGIN: frontendOrigin,
     PUBLIC_API_URL: publicApiUrl,
     ENABLE_LOCAL_CRON: enableLocalCron,

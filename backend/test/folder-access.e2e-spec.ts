@@ -8,6 +8,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
 import { FolderEntity } from '../src/database/entities/folder.entity';
+import { signInDevUser } from './e2e-auth.helper';
 
 async function clearDirectory(dir: string): Promise<void> {
   const entries = await fs.readdir(dir);
@@ -22,6 +23,7 @@ describe('Folder access (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
+  let userToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
   const jwtSecret = 'e2e_jwt_secret_value_for_testing_12345';
@@ -37,6 +39,7 @@ describe('Folder access (e2e)', () => {
   ) {
     const req = request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', name)
       .field('password', password)
       .field('ttlMinutes', ttlMinutes);
@@ -92,11 +95,14 @@ describe('Folder access (e2e)', () => {
 
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
+    await dataSource.query('DELETE FROM "users"');
+    userToken = await signInDevUser(app);
   }, 15_000);
 
   afterEach(async () => {
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "folders"');
+      await dataSource.query('DELETE FROM "users"');
     }
     if (app) {
       await app.close();
@@ -107,9 +113,9 @@ describe('Folder access (e2e)', () => {
     it('returns 200 with strictly exists and expiresAt for an active folder', async () => {
       const created = await createTestFolder('active_folder');
 
-      const res = await request(app.getHttpServer()).get(
-        '/api/folders/active_folder/exists',
-      );
+      const res = await request(app.getHttpServer())
+        .get('/api/folders/active_folder/exists')
+        .set('Authorization', `Bearer ${userToken}`);
 
       expect(res.status).toBe(200);
       expect(Object.keys(res.body).sort()).toEqual(['exists', 'expiresAt']);
@@ -118,9 +124,9 @@ describe('Folder access (e2e)', () => {
     });
 
     it('returns 404 for a missing folder', async () => {
-      const res = await request(app.getHttpServer()).get(
-        '/api/folders/does_not_exist/exists',
-      );
+      const res = await request(app.getHttpServer())
+        .get('/api/folders/does_not_exist/exists')
+        .set('Authorization', `Bearer ${userToken}`);
 
       expect(res.status).toBe(404);
     });
@@ -132,9 +138,9 @@ describe('Folder access (e2e)', () => {
         ['expired_exists'],
       );
 
-      const res = await request(app.getHttpServer()).get(
-        '/api/folders/expired_exists/exists',
-      );
+      const res = await request(app.getHttpServer())
+        .get('/api/folders/expired_exists/exists')
+        .set('Authorization', `Bearer ${userToken}`);
 
       expect(res.status).toBe(404);
     });
@@ -144,6 +150,7 @@ describe('Folder access (e2e)', () => {
     it('returns 404 for missing or logically expired folders', async () => {
       const missingRes = await request(app.getHttpServer())
         .post('/api/folders/missing_verify/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'secretPassword' });
       expect(missingRes.status).toBe(404);
 
@@ -155,6 +162,7 @@ describe('Folder access (e2e)', () => {
 
       const expiredRes = await request(app.getHttpServer())
         .post('/api/folders/expired_verify/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'secretPassword' });
       expect(expiredRes.status).toBe(404);
     });
@@ -164,11 +172,13 @@ describe('Folder access (e2e)', () => {
 
       const wrongRes = await request(app.getHttpServer())
         .post('/api/folders/pw_check/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'wrongPassword' });
       expect(wrongRes.status).toBe(401);
 
       const shortWrongRes = await request(app.getHttpServer())
         .post('/api/folders/pw_check/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'ab' });
       expect(shortWrongRes.status).toBe(401);
     });
@@ -181,6 +191,7 @@ describe('Folder access (e2e)', () => {
 
       const res = await request(app.getHttpServer())
         .post('/api/folders/unlock_ok/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'correctPass' });
 
       expect(res.status).toBe(200);
@@ -209,6 +220,7 @@ describe('Folder access (e2e)', () => {
 
       const res = await request(app.getHttpServer())
         .post('/api/folders/nearly_expired/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'correctPass' });
 
       expect(res.status).toBe(200);
@@ -225,12 +237,14 @@ describe('Folder access (e2e)', () => {
       for (let i = 1; i <= 10; i++) {
         const res = await request(server)
           .post('/api/folders/rate_verify/verify')
+        .set('Authorization', `Bearer ${userToken}`)
           .send({ password: `wrong_${i}` });
         expect(res.status).toBe(401);
       }
 
       const blocked = await request(server)
         .post('/api/folders/rate_verify/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'wrong_11' });
       expect(blocked.status).toBe(429);
     });
@@ -257,6 +271,7 @@ describe('Folder access (e2e)', () => {
 
       const verifyRes = await request(app.getHttpServer())
         .post('/api/folders/folder_a/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'passA' });
       expect(verifyRes.status).toBe(200);
 
@@ -274,6 +289,7 @@ describe('Folder access (e2e)', () => {
 
       const verifyRes = await request(app.getHttpServer())
         .post('/api/folders/files_ok/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'correctPass' });
       expect(verifyRes.status).toBe(200);
 
@@ -310,6 +326,7 @@ describe('Folder access (e2e)', () => {
       await createTestFolder('files_expired', 'correctPass');
       const verifyRes = await request(app.getHttpServer())
         .post('/api/folders/files_expired/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'correctPass' });
       expect(verifyRes.status).toBe(200);
 
@@ -330,6 +347,7 @@ describe('Folder access (e2e)', () => {
       ]);
       const oldVerify = await request(app.getHttpServer())
         .post('/api/folders/reused_name/verify')
+        .set('Authorization', `Bearer ${userToken}`)
         .send({ password: 'oldPass' });
       expect(oldVerify.status).toBe(200);
 

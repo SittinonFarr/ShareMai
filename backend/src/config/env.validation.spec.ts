@@ -110,6 +110,29 @@ describe('validateEnv', () => {
       /PORT/,
     );
   });
+
+  it('allows GOOGLE_CLIENT_ID to be empty in development and test modes', () => {
+    const devConfig = validateEnv(baseLocalEnv);
+    expect(devConfig.GOOGLE_CLIENT_ID).toBe('');
+
+    const testConfig = validateEnv({ ...baseLocalEnv, NODE_ENV: 'test' });
+    expect(testConfig.GOOGLE_CLIENT_ID).toBe('');
+  });
+
+  it('requires GOOGLE_CLIENT_ID when NODE_ENV=production', () => {
+    expect(() =>
+      validateEnv({ ...baseLocalEnv, NODE_ENV: 'production' }),
+    ).toThrow(/GOOGLE_CLIENT_ID/);
+
+    const prodConfig = validateEnv({
+      ...baseLocalEnv,
+      NODE_ENV: 'production',
+      GOOGLE_CLIENT_ID: '123456-abc.apps.googleusercontent.com',
+    });
+    expect(prodConfig.GOOGLE_CLIENT_ID).toBe(
+      '123456-abc.apps.googleusercontent.com',
+    );
+  });
 });
 
 describe('buildTypeOrmOptions', () => {

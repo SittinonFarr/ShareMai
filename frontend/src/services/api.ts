@@ -1,9 +1,23 @@
+import { getAuthToken, type AuthUser } from './authSession';
+
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') ||
   'http://localhost:3000';
 
+export const GOOGLE_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
+
 export interface HealthResponse {
   status: string;
+}
+
+export interface AuthSessionResponse {
+  accessToken: string;
+  user: AuthUser;
+}
+
+export interface CurrentUserResponse {
+  user: AuthUser;
 }
 
 export type TtlMinutes = 1 | 2 | 5 | 10;
@@ -124,9 +138,58 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   }
 }
 
+export function loginWithGoogle(
+  credential: string,
+): Promise<AuthSessionResponse> {
+  return requestJson<AuthSessionResponse>(`${API_BASE_URL}/api/auth/google`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ credential }),
+  });
+}
+
+export function loginWithDevAccount(
+  email: string,
+  displayName?: string,
+): Promise<AuthSessionResponse> {
+  const payload: { email: string; displayName?: string } = { email };
+  if (displayName?.trim()) {
+    payload.displayName = displayName.trim();
+  }
+  return requestJson<AuthSessionResponse>(`${API_BASE_URL}/api/auth/dev-login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCurrentUser(
+  accessToken: string,
+): Promise<CurrentUserResponse> {
+  return requestJson<CurrentUserResponse>(`${API_BASE_URL}/api/auth/me`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}
+
+function buildUserAuthHeaders(
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const token = getAuthToken();
+  return token ? { ...extra, Authorization: `Bearer ${token}` } : extra;
+}
+
 export function checkFolderExists(name: string): Promise<FolderExistsResponse> {
   return requestJson<FolderExistsResponse>(
     `${API_BASE_URL}/api/folders/${encodeURIComponent(name.trim())}/exists`,
+    {
+      headers: buildUserAuthHeaders(),
+    },
   );
 }
 
@@ -138,9 +201,9 @@ export function verifyFolderPassword(
     `${API_BASE_URL}/api/folders/${encodeURIComponent(name.trim())}/verify`,
     {
       method: 'POST',
-      headers: {
+      headers: buildUserAuthHeaders({
         'Content-Type': 'application/json',
-      },
+      }),
       body: JSON.stringify({ password }),
     },
   );
@@ -190,6 +253,10 @@ export function createFolder(
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API_BASE_URL}/api/folders`);
+    const userToken = getAuthToken();
+    if (userToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${userToken}`);
+    }
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && onProgress) {

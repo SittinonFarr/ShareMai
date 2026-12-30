@@ -21,6 +21,7 @@ import {
   FolderJwtGuard,
   RequestWithFolderAuth,
 } from '../common/guards/folder-jwt.guard';
+import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { CreateFolderDto } from './dto/create-folder.dto';
 import { VerifyFolderDto } from './dto/verify-folder.dto';
 import {
@@ -37,6 +38,7 @@ export class FoldersController {
 
   @Post()
   @HttpCode(201)
+  @UseGuards(UserJwtGuard)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @UseInterceptors(
     FilesInterceptor('files', MAX_FILES_PER_FOLDER, {
@@ -55,6 +57,7 @@ export class FoldersController {
   }
 
   @Get(':name/exists')
+  @UseGuards(UserJwtGuard)
   async checkFolderExists(
     @Param('name') name: string,
   ): Promise<FolderExistsResult> {
@@ -63,6 +66,7 @@ export class FoldersController {
 
   @Post(':name/verify')
   @HttpCode(200)
+  @UseGuards(UserJwtGuard)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   async verifyFolderPassword(
     @Param('name') name: string,

@@ -8,6 +8,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
 import { FileEntity } from '../src/database/entities/file.entity';
+import { signInDevUser } from './e2e-auth.helper';
 
 async function clearDirectory(dir: string): Promise<void> {
   const entries = await fs.readdir(dir);
@@ -22,6 +23,7 @@ describe('File download (e2e)', () => {
   let app: INestApplication;
   let dataSource: DataSource;
   let storageDir: string;
+  let userToken: string;
   let AppModuleClass: typeof import('../src/app.module').AppModule;
   const savedEnv = { ...process.env };
   const jwtSecret = 'e2e_jwt_secret_value_for_testing_12345';
@@ -41,6 +43,7 @@ describe('File download (e2e)', () => {
   }> {
     const req = request(app.getHttpServer())
       .post('/api/folders')
+      .set('Authorization', `Bearer ${userToken}`)
       .field('name', name)
       .field('password', password)
       .field('ttlMinutes', '1')
@@ -53,6 +56,7 @@ describe('File download (e2e)', () => {
 
     const verified = await request(app.getHttpServer())
       .post(`/api/folders/${name}/verify`)
+      .set('Authorization', `Bearer ${userToken}`)
       .send({ password });
     expect(verified.status).toBe(200);
 
@@ -116,11 +120,14 @@ describe('File download (e2e)', () => {
 
     dataSource = app.get(DataSource);
     await dataSource.query('DELETE FROM "folders"');
+    await dataSource.query('DELETE FROM "users"');
+    userToken = await signInDevUser(app);
   }, 15_000);
 
   afterEach(async () => {
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "folders"');
+      await dataSource.query('DELETE FROM "users"');
     }
     if (app) {
       await app.close();
