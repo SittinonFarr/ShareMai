@@ -1,8 +1,22 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ActivityLogPanel } from '../components/ActivityLogPanel';
 import { FileDropzone, formatBytes } from '../components/FileDropzone';
 import { FilePreviewModal } from '../components/FilePreviewModal';
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  CopyIcon,
+  DownloadIcon,
+  EditIcon,
+  EyeIcon,
+  FolderIcon,
+  LockIcon,
+  SearchIcon,
+  SettingsIcon,
+  TrashIcon,
+  UsersIcon,
+} from '../components/Icons';
 import { MembersPanel } from '../components/MembersPanel';
 import { PrivacyBanner } from '../components/PrivacyBanner';
 import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
@@ -29,6 +43,12 @@ import {
   formatTimestamp,
   validateClientUploadFiles,
 } from '../utils/storageQuota';
+import {
+  filterRoomFiles,
+  getRoleTone,
+  getRoomViewTab,
+  type RoomViewTab,
+} from '../utils/workspaceView';
 
 export interface RoomPageProps {
   folderName?: string;
@@ -40,6 +60,7 @@ export function RoomPage({
   isLeaving = false,
 }: RoomPageProps = {}) {
   const params = useParams<{ name: string }>();
+  const location = useLocation();
   const name = folderNameProp ?? params.name;
   const navigate = useNavigate();
 
@@ -48,6 +69,8 @@ export function RoomPage({
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [copiedName, setCopiedName] = useState(false);
+  const [fileQuery, setFileQuery] = useState('');
+  const [activeTab, setActiveTab] = useState<RoomViewTab>('files');
 
   // Upload state (OWNER / EDITOR)
   const [pendingFiles, setPendingFiles] = useState<File[]>([]);
@@ -78,6 +101,31 @@ export function RoomPage({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
+
+  // Sync tab when URL search changes or room role loads
+  useEffect(() => {
+    if (!room) {
+      return;
+    }
+    const next = getRoomViewTab(
+      location.search,
+      room.accessType !== 'guest',
+      room.role === 'OWNER',
+      room.trackActivity,
+    );
+    setActiveTab(next);
+  }, [location.search, room?.accessType, room?.role, room?.trackActivity, room?.name]);
+
+  const switchTab = (tab: RoomViewTab) => {
+    setActiveTab(tab);
+    if (name) {
+      const target =
+        tab === 'files'
+          ? `/folder/${encodeURIComponent(name)}`
+          : `/folder/${encodeURIComponent(name)}?tab=${tab}`;
+      navigate(target, { replace: true });
+    }
+  };
 
   const redirectToSearchUnlock = useCallback(
     (notice: string) => {
@@ -144,7 +192,7 @@ export function RoomPage({
     void loadRoom(false);
   }, [isLeaving, loadRoom]);
 
-  // Poll briefly ONLY while one or more files are in SCANNING state (stops immediately once settled)
+  // Poll briefly ONLY while one or more files are in SCANNING state
   const scanningActive = Boolean(room && hasScanningFiles(room.files));
   useEffect(() => {
     if (isLeaving || !scanningActive) {
@@ -157,6 +205,11 @@ export function RoomPage({
     }, 2500);
     return () => window.clearInterval(timer);
   }, [isLeaving, scanningActive, loadRoom]);
+
+  const filteredFiles = useMemo(
+    () => filterRoomFiles(room?.files ?? [], fileQuery),
+    [room?.files, fileQuery],
+  );
 
   const handleCopyRoomName = async () => {
     if (!room) {
@@ -275,7 +328,7 @@ export function RoomPage({
     try {
       await deleteRoomFile(room.name, file.id);
       setFileActionNotice(
-        `Moved "${file.originalName}" to Trash. The room Owner can restore or permanently purge it from Dashboard → Trash.`,
+        `Moved "${file.originalName}" to Trash. Restore or purge from Trash in the sidebar.`,
       );
       await loadRoom(true);
     } catch (err) {
@@ -376,8 +429,8 @@ export function RoomPage({
 
   if (loading) {
     return (
-      <section className="card card-wide">
-        <h1>Room: {name}</h1>
+      <section className="sm-room-wrap">
+        <h1 className="sm-room-slug">{name}</h1>
         <p className="muted">Loading workspace...</p>
       </section>
     );
@@ -385,18 +438,18 @@ export function RoomPage({
 
   if (notFound) {
     return (
-      <section className="card">
+      <section className="sm-search-shell">
         <h1>Room not found</h1>
         <p className="muted">
           The room <code>{name}</code> does not exist or is private to invited
           members.
         </p>
-        <div className="form-actions">
+        <div className="form-actions" style={{ marginTop: '1.25rem' }}>
           <Link to="/" className="btn-primary">
-            Back to Dashboard
+            Back to Workspaces
           </Link>
           <Link to="/search" className="btn-secondary">
-            Search rooms
+            Find Room
           </Link>
         </div>
       </section>
@@ -405,8 +458,8 @@ export function RoomPage({
 
   if (error || !room) {
     return (
-      <section className="card">
-        <h1>Room: {name}</h1>
+      <section className="sm-search-shell">
+        <h1>{name}</h1>
         <div className="alert error" role="alert">
           {error ?? 'Unable to load workspace.'}
         </div>
@@ -419,7 +472,7 @@ export function RoomPage({
             Retry
           </button>
           <Link to="/" className="btn-secondary">
-            Back to Dashboard
+            Back to Workspaces
           </Link>
         </div>
       </section>
@@ -428,381 +481,531 @@ export function RoomPage({
 
   const isOwner = room.role === 'OWNER';
   const canEditFiles = room.role === 'OWNER' || room.role === 'EDITOR';
+  const canManage = room.accessType !== 'guest';
+  const isManageMode = activeTab !== 'files';
 
   return (
-    <section className="card card-wide room-workspace">
-      {room.trackActivity && <PrivacyBanner variant="room" />}
-
-      <div className="room-header">
-        <div className="room-header-main">
-          <div className="room-title-row">
-            <h1>{room.name}</h1>
-            <button
-              type="button"
-              className="btn-secondary btn-compact"
-              onClick={handleCopyRoomName}
-            >
-              {copiedName ? 'Copied' : 'Copy name'}
-            </button>
-          </div>
-          <div className="badge-row">
-            <span className={`role-badge role-${room.role.toLowerCase()}`}>
-              {room.role}
-              {room.accessType === 'guest' ? ' (Guest)' : ''}
-            </span>
-            <span
-              className={`visibility-badge ${room.isSearchable ? 'searchable' : 'private'}`}
-            >
-              {room.isSearchable ? 'Searchable' : 'Private'}
-            </span>
-            {room.trackActivity && (
-              <span className="tracking-badge">Activity Tracked</span>
-            )}
-          </div>
-          {room.description && (
-            <p className="room-description">{room.description}</p>
-          )}
-          <p className="room-byline">
-            Created by <strong>{room.owner.displayName}</strong> (
-            {room.owner.email}) on {formatTimestamp(room.createdAt)}
-          </p>
-        </div>
-      </div>
-
-      <StorageUsageBar
-        usedStorageBytes={room.usedStorageBytes}
-        maxStorageBytes={room.maxStorageBytes}
-        fileCount={room.fileCount}
-        maxFileCount={room.maxFileCount}
-      />
-
-      {canEditFiles && (
-        <div className="workspace-section">
-          <h2>Upload files</h2>
-          <form className="upload-form" onSubmit={handleUploadSubmit} noValidate>
-            <FileDropzone
-              files={pendingFiles}
-              onChange={setPendingFiles}
-              disabled={uploading}
-            />
-
-            {uploadError && (
-              <div className="alert error" role="alert">
-                {uploadError}
-              </div>
-            )}
-            {uploadNotice && (
-              <div className="alert info" role="status">
-                {uploadNotice}
-              </div>
-            )}
-
-            {uploading && (
-              <div className="progress-wrapper" aria-live="polite">
-                <div className="progress-bar">
-                  <div
-                    className="progress-fill"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-                <span className="progress-label">
-                  Uploading... {uploadProgress}%
-                </span>
-              </div>
-            )}
-
-            <div className="form-actions">
-              <button
-                type="submit"
-                className="btn-primary btn-compact"
-                disabled={uploading || pendingFiles.length === 0}
-              >
-                {uploading ? 'Uploading...' : 'Upload to room'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      <div className="workspace-section">
-        <h2>Files ({room.files.length})</h2>
-
-        {fileActionError && (
-          <div className="alert error" role="alert">
-            {fileActionError}
-          </div>
-        )}
-        {fileActionNotice && (
-          <div className="alert info" role="status">
-            {fileActionNotice}
-          </div>
-        )}
-
-        {room.files.length === 0 ? (
-          <div className="empty-state">
-            <p className="muted">
-              This room has no files yet.
-              {canEditFiles
-                ? ' Use the uploader above to add files.'
-                : ' Files uploaded by the Owner or Editors will appear here.'}
-            </p>
-          </div>
-        ) : (
-          <ul className="file-list">
-            {room.files.map((file) => {
-              const isEditing = editingFileId === file.id;
-              return (
-                <li key={file.id} className="file-item room-file-item">
-                  {isEditing ? (
-                    <form
-                      className="file-edit-form"
-                      onSubmit={handleSaveFileEdit}
-                    >
-                      <div className="file-edit-inputs">
-                        <input
-                          type="text"
-                          value={editFileName}
-                          onChange={(e) => setEditFileName(e.target.value)}
-                          maxLength={255}
-                          disabled={savingFile}
-                          aria-label="File name"
-                          required
-                        />
-                        <input
-                          type="text"
-                          value={editFileDesc}
-                          onChange={(e) => setEditFileDesc(e.target.value)}
-                          maxLength={500}
-                          placeholder="Optional file description"
-                          disabled={savingFile}
-                          aria-label="File description"
-                        />
-                      </div>
-                      <div className="file-item-actions">
-                        <button
-                          type="submit"
-                          className="btn-primary btn-compact"
-                          disabled={savingFile}
-                        >
-                          {savingFile ? 'Saving...' : 'Save'}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-secondary btn-compact"
-                          disabled={savingFile}
-                          onClick={cancelEditFile}
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    </form>
-                  ) : (
-                    <>
-                      <div className="file-card-main">
-                        {file.scanStatus === 'VERIFIED' && file.thumbnailUrl ? (
-                          <button
-                            type="button"
-                            className="file-thumb-btn"
-                            onClick={() => void handleOpenPreview(file)}
-                            aria-label={`Preview ${file.originalName}`}
-                          >
-                            <img
-                              src={file.thumbnailUrl}
-                              alt={file.originalName}
-                              className="file-thumb-img"
-                              loading="lazy"
-                            />
-                          </button>
-                        ) : (
-                          <div
-                            className={`file-type-icon file-type-${
-                              file.scanStatus === 'QUARANTINED'
-                                ? 'quarantined'
-                                : getSafePreviewCategory(
-                                    file.mimeType,
-                                    file.originalName,
-                                    file.previewSnippet !== null,
-                                  )
-                            }`}
-                            aria-hidden="true"
-                          >
-                            {file.scanStatus === 'QUARANTINED'
-                              ? '!'
-                              : getSafePreviewCategory(
-                                    file.mimeType,
-                                    file.originalName,
-                                    file.previewSnippet !== null,
-                                  ) === 'pdf'
-                                ? 'PDF'
-                                : getSafePreviewCategory(
-                                      file.mimeType,
-                                      file.originalName,
-                                      file.previewSnippet !== null,
-                                    ) === 'text'
-                                  ? 'TXT'
-                                  : getSafePreviewCategory(
-                                        file.mimeType,
-                                        file.originalName,
-                                        file.previewSnippet !== null,
-                                      ) === 'image'
-                                    ? 'IMG'
-                                    : 'FILE'}
-                          </div>
-                        )}
-                        <div className="file-meta">
-                          <div className="file-title-row">
-                            <span className="file-name">{file.originalName}</span>
-                            <span
-                              className={`scan-badge scan-${file.scanStatus.toLowerCase()}`}
-                            >
-                              {file.scanStatus === 'SCANNING'
-                                ? 'Scanning...'
-                                : file.scanStatus === 'VERIFIED'
-                                  ? 'Verified'
-                                  : 'Quarantined'}
-                            </span>
-                          </div>
-                          {file.scanStatus === 'QUARANTINED' && file.scanReason && (
-                            <span className="file-quarantine-reason">
-                              Blocked: {file.scanReason}
-                            </span>
-                          )}
-                          {file.description && (
-                            <span className="file-description">
-                              {file.description}
-                            </span>
-                          )}
-                          <span className="file-submeta">
-                            {formatBytes(file.sizeBytes)} · {file.mimeType} ·
-                            Uploaded by {file.uploadedBy.displayName} (
-                            {formatTimestamp(file.createdAt)})
-                          </span>
-                          {file.sha256 && (
-                            <span
-                              className="file-sha-meta"
-                              title={`SHA-256: ${file.sha256}`}
-                            >
-                              SHA-256: <code>{formatShortSha256(file.sha256)}</code>
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="file-item-actions">
-                        {file.scanStatus === 'VERIFIED' &&
-                          getSafePreviewCategory(
-                            file.mimeType,
-                            file.originalName,
-                            file.previewSnippet !== null,
-                          ) !== 'none' && (
-                            <button
-                              type="button"
-                              className="btn-secondary btn-compact"
-                              onClick={() => void handleOpenPreview(file)}
-                            >
-                              Preview
-                            </button>
-                          )}
-                        {canEditFiles && (
-                          <>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-compact"
-                              onClick={() => startEditFile(file)}
-                            >
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-secondary btn-compact danger-outline"
-                              disabled={deletingFileIds.has(file.id)}
-                              onClick={() => void handleTrashFile(file)}
-                            >
-                              {deletingFileIds.has(file.id)
-                                ? 'Moving...'
-                                : 'Move to Trash'}
-                            </button>
-                          </>
-                        )}
-                        <button
-                          type="button"
-                          className="btn-secondary btn-download"
-                          disabled={
-                            file.scanStatus !== 'VERIFIED' ||
-                            downloadingFileIds.has(file.id)
-                          }
-                          title={
-                            file.scanStatus === 'SCANNING'
-                              ? 'Available once security scan finishes'
-                              : file.scanStatus === 'QUARANTINED'
-                                ? 'Quarantined files cannot be downloaded'
-                                : undefined
-                          }
-                          onClick={() => void handleDownload(file)}
-                        >
-                          {downloadingFileIds.has(file.id)
-                            ? 'Preparing...'
-                            : 'Download'}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-
-      {room.accessType !== 'guest' && (
-        <MembersPanel
-          roomName={room.name}
-          owner={room.owner}
-          role={room.role}
-          accessType={room.accessType}
-          members={room.members}
-          onChanged={() => loadRoom(true)}
-          onLeftRoom={() => {
-            clearFolderToken(room.name);
-            navigate('/', { replace: true });
-          }}
-        />
-      )}
-
-      {isOwner && room.trackActivity && (
-        <ActivityLogPanel
-          roomName={room.name}
-          refreshKey={activityRefreshKey}
-        />
-      )}
-
-      {isOwner && (
-        <RoomSettingsPanel
-          roomName={room.name}
-          initialDescription={room.description}
-          initialSearchable={room.isSearchable}
-          trackActivity={room.trackActivity}
-          onUpdated={() => loadRoom(true)}
-          onDeleted={() => {
-            clearFolderToken(room.name);
-            navigate('/', { replace: true });
-          }}
-        />
-      )}
-
-      <div className="form-actions" style={{ marginTop: '1.25rem' }}>
-        <Link to="/" className="btn-secondary">
-          Back to Dashboard
-        </Link>
-        {room.accessType === 'guest' && (
+    <section className="sm-room-wrap">
+      <div className="sm-room-topbar">
+        <div className="sm-room-title-cluster">
+          <Link
+            to="/"
+            className="sm-icon-circle-btn neutral"
+            title="Back to Workspaces"
+            aria-label="Back to Workspaces"
+          >
+            <ArrowLeftIcon size={17} />
+          </Link>
+          <h1 className="sm-room-slug">{room.name}</h1>
           <button
             type="button"
-            className="btn-secondary"
-            onClick={handleLockGuestSession}
+            className="sm-icon-circle-btn neutral"
+            onClick={handleCopyRoomName}
+            title={copiedName ? 'Copied!' : 'Copy room name'}
+            aria-label="Copy room name"
           >
-            Lock &amp; Exit Guest View
+            <CopyIcon size={15} />
           </button>
-        )}
+          <span className={`sm-pill tone-${getRoleTone(room.role)}`}>
+            {room.role}
+            {room.accessType === 'guest' ? ' · GUEST' : ''}
+          </span>
+          <span
+            className={`sm-pill tone-${room.isSearchable ? 'amber' : 'neutral'}`}
+          >
+            {room.isSearchable ? 'SEARCHABLE' : 'PRIVATE'}
+          </span>
+          {room.trackActivity && (
+            <span className="sm-pill tone-blue">TRACKED</span>
+          )}
+        </div>
+
+        <div className="sm-topbar-right">
+          {canManage && (
+            <div
+              className="sm-mode-switch"
+              role="tablist"
+              aria-label="Room mode"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isManageMode}
+                className={`sm-mode-btn${!isManageMode ? ' active' : ''}`}
+                onClick={() => switchTab('files')}
+              >
+                <FolderIcon size={15} />
+                <span>Files</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isManageMode}
+                className={`sm-mode-btn${isManageMode ? ' active' : ''}`}
+                onClick={() => switchTab('members')}
+              >
+                <SettingsIcon size={15} />
+                <span>Manage</span>
+              </button>
+            </div>
+          )}
+
+          {room.accessType === 'guest' && (
+            <button
+              type="button"
+              className="sm-icon-circle-btn neutral"
+              onClick={handleLockGuestSession}
+              title="Lock & Exit Guest View"
+              aria-label="Lock and exit guest view"
+            >
+              <LockIcon size={16} />
+            </button>
+          )}
+        </div>
       </div>
+
+      {room.trackActivity && <PrivacyBanner variant="room" />}
+
+      {!isManageMode ? (
+        <div className="sm-room-usage-grid">
+          <div className="sm-room-files-col">
+            <div className="sm-files-toolbar">
+              <div className="sm-topbar-search" style={{ width: 'min(360px, 100%)' }}>
+                <SearchIcon size={15} />
+                <input
+                  type="text"
+                  className="sm-topbar-search-input"
+                  placeholder={`Filter ${room.files.length} files...`}
+                  value={fileQuery}
+                  onChange={(e) => setFileQuery(e.target.value)}
+                  aria-label="Filter files"
+                />
+              </div>
+              <span className="sm-pill tone-neutral">
+                {filteredFiles.length}{' '}
+                {filteredFiles.length === 1 ? 'file' : 'files'}
+              </span>
+            </div>
+
+            {fileActionError && (
+              <div className="alert error" role="alert">
+                {fileActionError}
+              </div>
+            )}
+            {fileActionNotice && (
+              <div className="alert info" role="status">
+                {fileActionNotice}
+              </div>
+            )}
+
+            {filteredFiles.length === 0 ? (
+              <div className="empty-state">
+                <p className="muted">
+                  {room.files.length === 0
+                    ? canEditFiles
+                      ? 'This room has no files yet. Use the dropzone on the right to upload.'
+                      : 'Files uploaded by the Owner or Editors will appear here.'
+                    : 'No files match your filter.'}
+                </p>
+              </div>
+            ) : (
+              <ul className="sm-files-list">
+                {filteredFiles.map((file) => {
+                  const isEditing = editingFileId === file.id;
+                  const previewCat = getSafePreviewCategory(
+                    file.mimeType,
+                    file.originalName,
+                    file.previewSnippet !== null,
+                  );
+                  const canPreview =
+                    file.scanStatus === 'VERIFIED' && previewCat !== 'none';
+
+                  return (
+                    <li
+                      key={file.id}
+                      className={`sm-file-row${file.scanStatus === 'QUARANTINED' ? ' is-quarantined' : ''}`}
+                    >
+                      {isEditing ? (
+                        <form
+                          className="file-edit-form"
+                          onSubmit={handleSaveFileEdit}
+                        >
+                          <div className="file-edit-inputs">
+                            <input
+                              type="text"
+                              value={editFileName}
+                              onChange={(e) => setEditFileName(e.target.value)}
+                              maxLength={255}
+                              disabled={savingFile}
+                              aria-label="File name"
+                              required
+                            />
+                            <input
+                              type="text"
+                              value={editFileDesc}
+                              onChange={(e) => setEditFileDesc(e.target.value)}
+                              maxLength={500}
+                              placeholder="Optional file description"
+                              disabled={savingFile}
+                              aria-label="File description"
+                            />
+                          </div>
+                          <div className="file-item-actions">
+                            <button
+                              type="submit"
+                              className="btn-primary btn-compact"
+                              disabled={savingFile}
+                            >
+                              {savingFile ? 'Saving...' : 'Save'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact"
+                              disabled={savingFile}
+                              onClick={cancelEditFile}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <div className="file-card-main">
+                            {file.scanStatus === 'VERIFIED' &&
+                            file.thumbnailUrl ? (
+                              <button
+                                type="button"
+                                className="file-thumb-btn"
+                                onClick={() => void handleOpenPreview(file)}
+                                aria-label={`Preview ${file.originalName}`}
+                              >
+                                <img
+                                  src={file.thumbnailUrl}
+                                  alt={file.originalName}
+                                  className="file-thumb-img"
+                                  loading="lazy"
+                                />
+                              </button>
+                            ) : (
+                              <div
+                                className={`file-type-icon file-type-${
+                                  file.scanStatus === 'QUARANTINED'
+                                    ? 'quarantined'
+                                    : previewCat
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {file.scanStatus === 'QUARANTINED'
+                                  ? '!'
+                                  : previewCat === 'pdf'
+                                    ? 'PDF'
+                                    : previewCat === 'text'
+                                      ? 'TXT'
+                                      : previewCat === 'image'
+                                        ? 'IMG'
+                                        : 'FILE'}
+                              </div>
+                            )}
+
+                            <div className="file-meta">
+                              <div className="file-title-row">
+                                <span className="file-name">
+                                  {file.originalName}
+                                </span>
+                                <span
+                                  className={`scan-badge scan-${file.scanStatus.toLowerCase()}`}
+                                >
+                                  {file.scanStatus === 'SCANNING'
+                                    ? 'Scanning...'
+                                    : file.scanStatus === 'VERIFIED'
+                                      ? 'Verified'
+                                      : 'Quarantined'}
+                                </span>
+                              </div>
+                              {file.scanStatus === 'QUARANTINED' &&
+                                file.scanReason && (
+                                  <span className="file-quarantine-reason">
+                                    Blocked: {file.scanReason}
+                                  </span>
+                                )}
+                              {file.description && (
+                                <span className="file-description">
+                                  {file.description}
+                                </span>
+                              )}
+                              <span className="file-submeta">
+                                {formatBytes(file.sizeBytes)} ·{' '}
+                                {file.uploadedBy.displayName} ·{' '}
+                                {formatTimestamp(file.createdAt)}
+                                {file.sha256 && (
+                                  <>
+                                    {' '}
+                                    ·{' '}
+                                    <code title={`SHA-256: ${file.sha256}`}>
+                                      {formatShortSha256(file.sha256)}
+                                    </code>
+                                  </>
+                                )}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="sm-file-actions">
+                            {canPreview && (
+                              <button
+                                type="button"
+                                className="sm-row-icon-btn"
+                                onClick={() => void handleOpenPreview(file)}
+                                title="Preview"
+                                aria-label={`Preview ${file.originalName}`}
+                              >
+                                <EyeIcon size={16} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="sm-row-icon-btn ok"
+                              disabled={
+                                file.scanStatus !== 'VERIFIED' ||
+                                downloadingFileIds.has(file.id)
+                              }
+                              title={
+                                file.scanStatus === 'SCANNING'
+                                  ? 'Available once security scan finishes'
+                                  : file.scanStatus === 'QUARANTINED'
+                                    ? 'Quarantined files cannot be downloaded'
+                                    : downloadingFileIds.has(file.id)
+                                      ? 'Preparing...'
+                                      : 'Download'
+                              }
+                              aria-label={`Download ${file.originalName}`}
+                              onClick={() => void handleDownload(file)}
+                            >
+                              <DownloadIcon size={16} />
+                            </button>
+                            {canEditFiles && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sm-row-icon-btn"
+                                  onClick={() => startEditFile(file)}
+                                  title="Edit metadata"
+                                  aria-label={`Edit ${file.originalName}`}
+                                >
+                                  <EditIcon size={15} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="sm-row-icon-btn danger"
+                                  disabled={deletingFileIds.has(file.id)}
+                                  onClick={() => void handleTrashFile(file)}
+                                  title="Move to Trash"
+                                  aria-label={`Move ${file.originalName} to Trash`}
+                                >
+                                  <TrashIcon size={15} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <aside className="sm-room-side-col" aria-label="Upload and room info">
+            <div className="sm-quota-hero">
+              <div className="sm-section-head">
+                <h2 style={{ fontSize: '0.96rem', color: '#0b243f' }}>
+                  Room Quota
+                </h2>
+                <span className="sm-pill tone-blue">
+                  {room.fileCount} / {room.maxFileCount}
+                </span>
+              </div>
+              <StorageUsageBar
+                usedStorageBytes={room.usedStorageBytes}
+                maxStorageBytes={room.maxStorageBytes}
+                fileCount={room.fileCount}
+                maxFileCount={room.maxFileCount}
+              />
+            </div>
+
+            {canEditFiles && (
+              <form
+                className="sm-side-card"
+                onSubmit={handleUploadSubmit}
+                noValidate
+              >
+                <div className="sm-section-head">
+                  <h2>Upload</h2>
+                </div>
+                <FileDropzone
+                  files={pendingFiles}
+                  onChange={setPendingFiles}
+                  disabled={uploading}
+                />
+
+                {uploadError && (
+                  <div className="alert error" role="alert">
+                    {uploadError}
+                  </div>
+                )}
+                {uploadNotice && (
+                  <div className="alert info" role="status">
+                    {uploadNotice}
+                  </div>
+                )}
+
+                {uploading && (
+                  <div className="progress-wrapper" aria-live="polite">
+                    <div className="progress-bar">
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                    <span className="progress-label">
+                      Uploading... {uploadProgress}%
+                    </span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="btn-primary btn-compact"
+                  disabled={uploading || pendingFiles.length === 0}
+                >
+                  {uploading ? 'Uploading...' : 'Upload to room'}
+                </button>
+              </form>
+            )}
+
+            <div className="sm-side-card">
+              <div className="sm-section-head">
+                <h2>About</h2>
+              </div>
+              {room.description && (
+                <p className="muted" style={{ fontSize: '0.84rem' }}>
+                  {room.description}
+                </p>
+              )}
+              <div className="sm-kv-list">
+                <div className="sm-kv-row">
+                  <span className="sm-kv-key">Owner</span>
+                  <span className="sm-kv-val">{room.owner.displayName}</span>
+                </div>
+                <div className="sm-kv-row">
+                  <span className="sm-kv-key">Created</span>
+                  <span className="sm-kv-val">
+                    {formatTimestamp(room.createdAt)}
+                  </span>
+                </div>
+                {canManage && (
+                  <div className="sm-kv-row">
+                    <span className="sm-kv-key">Members</span>
+                    <span className="sm-kv-val">{room.members.length + 1}</span>
+                  </div>
+                )}
+              </div>
+              {canManage && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-compact"
+                  onClick={() => switchTab('members')}
+                >
+                  <SettingsIcon size={14} />
+                  <span>&nbsp;Manage Room</span>
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      ) : (
+        <div className="sm-room-wrap">
+          <div
+            className="sm-manage-tabs"
+            role="tablist"
+            aria-label="Management sections"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'members'}
+              className={`sm-manage-tab${activeTab === 'members' ? ' active' : ''}`}
+              onClick={() => switchTab('members')}
+            >
+              <UsersIcon size={15} />
+              <span>Members ({room.members.length + 1})</span>
+            </button>
+            {isOwner && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'settings'}
+                className={`sm-manage-tab${activeTab === 'settings' ? ' active' : ''}`}
+                onClick={() => switchTab('settings')}
+              >
+                <SettingsIcon size={15} />
+                <span>Settings</span>
+              </button>
+            )}
+            {isOwner && room.trackActivity && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'activity'}
+                className={`sm-manage-tab${activeTab === 'activity' ? ' active' : ''}`}
+                onClick={() => switchTab('activity')}
+              >
+                <ActivityIcon size={15} />
+                <span>Activity Log</span>
+              </button>
+            )}
+          </div>
+
+          <div className="sm-manage-panel">
+            {activeTab === 'members' && (
+              <MembersPanel
+                roomName={room.name}
+                owner={room.owner}
+                role={room.role}
+                accessType={room.accessType}
+                members={room.members}
+                onChanged={() => loadRoom(true)}
+                onLeftRoom={() => {
+                  clearFolderToken(room.name);
+                  navigate('/', { replace: true });
+                }}
+              />
+            )}
+
+            {activeTab === 'settings' && isOwner && (
+              <RoomSettingsPanel
+                roomName={room.name}
+                initialDescription={room.description}
+                initialSearchable={room.isSearchable}
+                trackActivity={room.trackActivity}
+                onUpdated={() => loadRoom(true)}
+                onDeleted={() => {
+                  clearFolderToken(room.name);
+                  navigate('/', { replace: true });
+                }}
+              />
+            )}
+
+            {activeTab === 'activity' && isOwner && room.trackActivity && (
+              <ActivityLogPanel
+                roomName={room.name}
+                refreshKey={activityRefreshKey}
+              />
+            )}
+          </div>
+        </div>
+      )}
 
       {previewTarget && (
         <FilePreviewModal

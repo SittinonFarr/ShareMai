@@ -13,17 +13,30 @@ import {
   type PageSlot,
 } from '../utils/routeOrder';
 import { getUserInitials } from '../utils/userDisplay';
+import { getDashboardTab, getFirstName } from '../utils/workspaceView';
+import {
+  FolderIcon,
+  GridIcon,
+  LogoutIcon,
+  MenuIcon,
+  PanelCollapseIcon,
+  PanelExpandIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from './Icons';
 import { InboxDropdown } from './InboxDropdown';
 import { ShareMaiLogo } from './ShareMaiLogo';
-import { WindmillLandscape } from './WindmillLandscape';
 
 type ApiStatus = 'checking' | 'online' | 'offline';
 
-const SLIDE_DURATION_MS = 430;
+const SIDEBAR_STORAGE_KEY = 'sharemai.sidebarExpanded';
 
-function setPanelInert(el: HTMLDivElement | null, inert: boolean) {
-  if (el) {
-    (el as HTMLDivElement & { inert: boolean }).inert = inert;
+function readInitialSidebarExpanded(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -33,10 +46,30 @@ export function Layout() {
   const { user, signOut } = useAuth();
   const [apiStatus, setApiStatus] = useState<ApiStatus>('checking');
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState<boolean>(
+    readInitialSidebarExpanded,
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl]);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [location.pathname, location.search]);
+
+  const toggleSidebar = () => {
+    setSidebarExpanded((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const handleSignOut = () => {
     signOut();
@@ -45,21 +78,14 @@ export function Layout() {
 
   const activeSlot = getRouteSlot(location.pathname);
   const activeFolderName = extractFolderName(location.pathname);
-
-  const [lastSlot, setLastSlot] = useState<PageSlot>(activeSlot);
-  const [outgoingSlot, setOutgoingSlot] = useState<PageSlot | null>(null);
-  const [mountedFolderName, setMountedFolderName] = useState<string | null>(
-    activeFolderName,
-  );
-
-  if (activeFolderName && activeFolderName !== mountedFolderName) {
-    setMountedFolderName(activeFolderName);
-  }
-
-  if (activeSlot !== lastSlot) {
-    setOutgoingSlot(lastSlot);
-    setLastSlot(activeSlot);
-  }
+  const dashboardTab = getDashboardTab(location.search);
+  const folderQueryTab = new URLSearchParams(location.search).get('tab');
+  const isFolderManageTab =
+    activeSlot === ROUTE_SLOTS.folder &&
+    (folderQueryTab === 'members' ||
+      folderQueryTab === 'manage' ||
+      folderQueryTab === 'settings' ||
+      folderQueryTab === 'activity');
 
   useEffect(() => {
     let active = true;
@@ -79,42 +105,6 @@ export function Layout() {
     };
   }, []);
 
-  useEffect(() => {
-    if (outgoingSlot === null) {
-      return;
-    }
-
-    const prefersReducedMotion = window.matchMedia(
-      '(prefers-reduced-motion: reduce)',
-    ).matches;
-
-    if (window.scrollY > 12) {
-      window.scrollTo({
-        top: 0,
-        behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      });
-    }
-
-    if (prefersReducedMotion) {
-      setOutgoingSlot(null);
-      if (activeSlot !== ROUTE_SLOTS.folder) {
-        setMountedFolderName(null);
-      }
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setOutgoingSlot(null);
-      if (activeSlot !== ROUTE_SLOTS.folder) {
-        setMountedFolderName(null);
-      }
-    }, SLIDE_DURATION_MS);
-
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [activeSlot, outgoingSlot]);
-
   const statusLabel =
     apiStatus === 'checking'
       ? 'Checking API connection'
@@ -122,154 +112,274 @@ export function Layout() {
         ? 'API online'
         : 'API offline';
 
-  const isDashboardActive = activeSlot === ROUTE_SLOTS.dashboard;
+  const isDashboardActive =
+    activeSlot === ROUTE_SLOTS.dashboard && dashboardTab === 'active';
+  const isTrashActive =
+    activeSlot === ROUTE_SLOTS.dashboard && dashboardTab === 'trash';
   const isCreateActive = activeSlot === ROUTE_SLOTS.create;
   const isSearchActive = activeSlot === ROUTE_SLOTS.search;
+  const isFolderActive = activeSlot === ROUTE_SLOTS.folder;
 
-  const isSlotVisible = (slot: PageSlot): boolean => {
-    if (slot === activeSlot) {
-      return true;
+  const renderActivePage = (slot: PageSlot) => {
+    switch (slot) {
+      case ROUTE_SLOTS.create:
+        return <CreateRoomPage />;
+      case ROUTE_SLOTS.search:
+        return <SearchPage />;
+      case ROUTE_SLOTS.folder:
+        return activeFolderName ? (
+          <RoomPage folderName={activeFolderName} />
+        ) : (
+          <DashboardPage />
+        );
+      case ROUTE_SLOTS.dashboard:
+      default:
+        return <DashboardPage />;
     }
-    if (outgoingSlot === null) {
-      return false;
-    }
-    const low = Math.min(outgoingSlot, activeSlot);
-    const high = Math.max(outgoingSlot, activeSlot);
-    return slot >= low && slot <= high;
   };
 
-  const getPanelClass = (slot: PageSlot) =>
-    `slide-panel${isSlotVisible(slot) ? '' : ' slide-panel-collapsed'}`;
-
-  const renderDashboard = isSlotVisible(ROUTE_SLOTS.dashboard);
-  const renderCreate = isSlotVisible(ROUTE_SLOTS.create);
-  const renderSearch = isSlotVisible(ROUTE_SLOTS.search);
-  const renderFolder =
-    Boolean(mountedFolderName) && isSlotVisible(ROUTE_SLOTS.folder);
+  const railExpanded = sidebarExpanded || mobileMenuOpen;
 
   return (
-    <div className="app-shell">
-      <WindmillLandscape />
+    <div className="sm-shell">
+      <div className="sm-frame">
+        <div
+          className={`sm-rail-backdrop${mobileMenuOpen ? ' is-open' : ''}`}
+          aria-hidden="true"
+          onClick={() => setMobileMenuOpen(false)}
+        />
 
-      <header className="navbar">
-        <div className="navbar-inner">
-          <div className="nav-left">
-            <nav className="nav-links" aria-label="Main navigation">
-              <NavLink
+        <aside
+          className={`sm-rail${sidebarExpanded ? ' is-expanded' : ''}${mobileMenuOpen ? ' is-mobile-open' : ''}`}
+          aria-label="Primary navigation"
+        >
+          <div className="sm-rail-top">
+            <div className="sm-rail-brand-row">
+              <Link
                 to="/"
-                end
-                className={`nav-link${isDashboardActive ? ' active' : ''}`}
+                className="sm-rail-brand"
+                aria-label="ShareMai home"
+                title="ShareMai"
               >
-                Dashboard
-              </NavLink>
-              <NavLink
-                to="/create"
-                className={`nav-link${isCreateActive ? ' active' : ''}`}
-              >
-                New Room
-              </NavLink>
-              <NavLink
-                to="/search"
-                className={`nav-link${isSearchActive ? ' active' : ''}`}
-              >
-                Search
-              </NavLink>
-            </nav>
-            <span
-              className={`api-dot-indicator status-${apiStatus}`}
-              role="status"
-              aria-live="polite"
-              title={statusLabel}
-            >
-              <span className="api-dot" aria-hidden="true" />
-              <span className="sr-only">{statusLabel}</span>
-            </span>
-          </div>
-
-          <div className="nav-right">
-            {user && <InboxDropdown userEmail={user.email} />}
-
-            {user && (
-              <div className="nav-user" title={user.email}>
-                {user.avatarUrl && !avatarFailed ? (
-                  <img
-                    src={user.avatarUrl}
-                    alt={user.displayName}
-                    className="nav-user-avatar"
-                    referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
-                  />
-                ) : (
-                  <span className="nav-user-initials" aria-hidden="true">
-                    {getUserInitials(user.displayName, user.email)}
-                  </span>
+                <ShareMaiLogo className="sm-rail-brand-logo" size={32} />
+                {railExpanded && (
+                  <span className="sm-rail-brand-name">ShareMai</span>
                 )}
-                <span className="nav-user-name">{user.displayName}</span>
+              </Link>
+              {railExpanded && (
                 <button
                   type="button"
-                  className="nav-signout-btn"
-                  onClick={handleSignOut}
+                  className="sm-rail-toggle"
+                  onClick={() => {
+                    if (mobileMenuOpen) {
+                      setMobileMenuOpen(false);
+                    } else {
+                      toggleSidebar();
+                    }
+                  }}
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
                 >
-                  Sign Out
+                  <PanelCollapseIcon size={16} />
+                </button>
+              )}
+            </div>
+
+            {!railExpanded && (
+              <div className="sm-rail-expand-row">
+                <button
+                  type="button"
+                  className="sm-rail-toggle"
+                  onClick={toggleSidebar}
+                  aria-label="Expand sidebar"
+                  title="Expand sidebar"
+                >
+                  <PanelExpandIcon size={16} />
                 </button>
               </div>
             )}
 
-            <Link to="/" className="brand" aria-label="ShareMai home">
-              <span className="brand-name">ShareMai</span>
-              <ShareMaiLogo className="brand-logo" size={28} />
-            </Link>
+            <nav className="sm-rail-nav" aria-label="Workspace and management">
+              {railExpanded && (
+                <span className="sm-rail-section-label">Workspace</span>
+              )}
+              <NavLink
+                to="/"
+                end
+                className={`sm-rail-item${isDashboardActive ? ' active' : ''}`}
+                title="Workspaces"
+                aria-label="Workspaces"
+              >
+                <GridIcon size={20} />
+                {railExpanded && (
+                  <span className="sm-rail-item-label">Workspaces</span>
+                )}
+              </NavLink>
+
+              <NavLink
+                to="/search"
+                className={`sm-rail-item${isSearchActive ? ' active' : ''}`}
+                title="Find Room"
+                aria-label="Find Room"
+              >
+                <SearchIcon size={20} />
+                {railExpanded && (
+                  <span className="sm-rail-item-label">Find Room</span>
+                )}
+              </NavLink>
+
+              <NavLink
+                to="/create"
+                className={`sm-rail-item${isCreateActive ? ' active' : ''}`}
+                title="New Room"
+                aria-label="New Room"
+              >
+                <PlusIcon size={20} />
+                {railExpanded && (
+                  <span className="sm-rail-item-label">New Room</span>
+                )}
+              </NavLink>
+
+              {isFolderActive && activeFolderName && !isFolderManageTab && (
+                <Link
+                  to={`/folder/${encodeURIComponent(activeFolderName)}`}
+                  className="sm-rail-item active"
+                  title={`Files: ${activeFolderName}`}
+                  aria-label={`Files: ${activeFolderName}`}
+                >
+                  <FolderIcon size={20} />
+                  {railExpanded && (
+                    <span className="sm-rail-item-label">
+                      {activeFolderName}
+                    </span>
+                  )}
+                </Link>
+              )}
+
+              <div className="sm-rail-divider" role="separator" />
+
+              {railExpanded && (
+                <span className="sm-rail-section-label">Management</span>
+              )}
+              {isFolderActive && activeFolderName && isFolderManageTab && (
+                <Link
+                  to={`/folder/${encodeURIComponent(activeFolderName)}?tab=${folderQueryTab}`}
+                  className="sm-rail-item active"
+                  title={`Manage: ${activeFolderName}`}
+                  aria-label={`Manage: ${activeFolderName}`}
+                >
+                  <FolderIcon size={20} />
+                  {railExpanded && (
+                    <span className="sm-rail-item-label">
+                      Manage · {activeFolderName}
+                    </span>
+                  )}
+                </Link>
+              )}
+              <Link
+                to="/?tab=trash"
+                className={`sm-rail-item${isTrashActive ? ' active' : ''}`}
+                title="Trash & Retention"
+                aria-label="Trash & Retention"
+              >
+                <TrashIcon size={20} />
+                {railExpanded && (
+                  <span className="sm-rail-item-label">Trash</span>
+                )}
+              </Link>
+            </nav>
           </div>
-        </div>
-      </header>
 
-      <main className="main-content">
-        <div className="slide-viewport">
-          <div
-            className="slide-track"
-            style={{ transform: `translate3d(-${activeSlot * 100}%, 0, 0)` }}
-          >
-            <div
-              className={getPanelClass(ROUTE_SLOTS.dashboard)}
-              aria-hidden={activeSlot !== ROUTE_SLOTS.dashboard}
-              ref={(el) =>
-                setPanelInert(el, activeSlot !== ROUTE_SLOTS.dashboard)
-              }
+          <div className="sm-rail-bottom">
+            {railExpanded && user && (
+              <div className="sm-rail-user-card" title={user.email}>
+                <div className="sm-rail-user-meta">
+                  <span className="sm-rail-user-name">{user.displayName}</span>
+                  <span className="sm-rail-user-email">{user.email}</span>
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              className="sm-rail-item"
+              onClick={handleSignOut}
+              title="Sign Out"
+              aria-label="Sign Out"
             >
-              {renderDashboard && <DashboardPage />}
+              <LogoutIcon size={20} />
+              {railExpanded && (
+                <span className="sm-rail-item-label">Sign Out</span>
+              )}
+            </button>
+          </div>
+        </aside>
+
+        <div className="sm-sheet">
+          <header className="sm-topbar">
+            <div className="sm-topbar-left">
+              <button
+                type="button"
+                className="sm-mobile-menu-btn"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Open menu"
+              >
+                <MenuIcon size={18} />
+              </button>
+
+              <Link to="/search" className="sm-topbar-search">
+                <SearchIcon size={16} />
+                <span>Find a searchable room...</span>
+              </Link>
             </div>
 
-            <div
-              className={getPanelClass(ROUTE_SLOTS.create)}
-              aria-hidden={activeSlot !== ROUTE_SLOTS.create}
-              ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.create)}
-            >
-              {renderCreate && <CreateRoomPage />}
-            </div>
+            <div className="sm-topbar-right">
+              <span
+                className={`api-dot-indicator status-${apiStatus}`}
+                role="status"
+                aria-live="polite"
+                title={statusLabel}
+              >
+                <span className="api-dot" aria-hidden="true" />
+                <span className="sr-only">{statusLabel}</span>
+              </span>
 
-            <div
-              className={getPanelClass(ROUTE_SLOTS.search)}
-              aria-hidden={activeSlot !== ROUTE_SLOTS.search}
-              ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.search)}
-            >
-              {renderSearch && <SearchPage />}
-            </div>
+              <Link
+                to="/create"
+                className="sm-icon-circle-btn"
+                title="Create new room"
+                aria-label="Create new room"
+              >
+                <PlusIcon size={18} />
+              </Link>
 
-            <div
-              className={getPanelClass(ROUTE_SLOTS.folder)}
-              aria-hidden={activeSlot !== ROUTE_SLOTS.folder}
-              ref={(el) => setPanelInert(el, activeSlot !== ROUTE_SLOTS.folder)}
-            >
-              {renderFolder && mountedFolderName && (
-                <RoomPage
-                  folderName={mountedFolderName}
-                  isLeaving={activeSlot !== ROUTE_SLOTS.folder}
-                />
+              {user && <InboxDropdown userEmail={user.email} />}
+
+              {user && (
+                <div className="sm-user-pill" title={user.email}>
+                  {user.avatarUrl && !avatarFailed ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      className="nav-user-avatar"
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                    />
+                  ) : (
+                    <span className="nav-user-initials" aria-hidden="true">
+                      {getUserInitials(user.displayName, user.email)}
+                    </span>
+                  )}
+                  <span className="nav-user-name">
+                    {getFirstName(user.displayName, user.email)}
+                  </span>
+                </div>
               )}
             </div>
-          </div>
+          </header>
+
+          <main className="sm-content">{renderActivePage(activeSlot)}</main>
         </div>
-      </main>
+      </div>
     </div>
   );
 }

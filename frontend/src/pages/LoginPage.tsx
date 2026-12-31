@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { SessionCheckingScreen } from '../components/SessionCheckingScreen';
 import { ShareMaiLogo } from '../components/ShareMaiLogo';
-import { WindmillLandscape } from '../components/WindmillLandscape';
 import { useAuth } from '../context/AuthContext';
 import { GOOGLE_CLIENT_ID } from '../services/api';
 import { sanitizeRedirectPath } from '../utils/authRedirect';
@@ -158,11 +157,9 @@ export function LoginPage() {
   };
 
   return (
-    <div className="app-shell">
-      <WindmillLandscape />
-
-      <main className="main-content login-main">
-        <section className="card login-card" aria-labelledby="login-heading">
+    <div className="sm-login-shell">
+      <div className="sm-login-frame">
+        <section className="sm-login-card" aria-labelledby="login-heading">
           <div className="login-brand">
             <ShareMaiLogo className="brand-logo" size={34} />
             <span className="brand-name">ShareMai</span>
@@ -263,7 +260,7 @@ export function LoginPage() {
             </div>
           )}
         </section>
-      </main>
+      </div>
     </div>
   );
 }

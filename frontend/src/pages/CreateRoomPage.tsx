@@ -97,14 +97,24 @@ export function CreateRoomPage() {
   };
 
   return (
-    <section className="card card-wide">
-      <h1>Create a permanent room</h1>
-      <p className="muted">
-        Workspaces persist until deleted. Start empty or attach up to 5 initial
-        files (10 MB/file, 50 files &amp; 100 MB total cap per room).
-      </p>
+    <section className="sm-room-wrap">
+      <div className="sm-greeting-row">
+        <div>
+          <h1 className="sm-greeting-title">
+            Create a <strong>new room</strong>
+          </h1>
+          <p className="muted" style={{ marginTop: '0.2rem' }}>
+            Workspaces persist until deleted. Attach up to 5 initial files (10
+            MB/file, 50 files &amp; 100 MB total cap per room).
+          </p>
+        </div>
+        <Link to="/" className="btn-secondary btn-compact">
+          Back to Workspaces
+        </Link>
+      </div>
 
-      <form className="upload-form" onSubmit={handleSubmit} noValidate>
+      <form className="sm-create-grid" onSubmit={handleSubmit} noValidate>
+        <div className="sm-form-panel">
         <div className="form-field">
           <label htmlFor="room-name">Room name</label>
           <input
@@ -243,6 +253,9 @@ export function CreateRoomPage() {
           </small>
         </div>
 
+        </div>
+
+        <div className="sm-form-panel">
         <div className="form-field">
           <span className="field-label">Invite teammates (optional)</span>
           <div className="invite-form">
@@ -337,8 +350,9 @@ export function CreateRoomPage() {
             {submitting ? 'Creating...' : 'Create room'}
           </button>
           <Link to="/" className="text-link">
-            Back to Dashboard
+            Cancel
           </Link>
+        </div>
         </div>
       </form>
     </section>
