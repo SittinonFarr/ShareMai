@@ -41,12 +41,7 @@ export function ActivityLogPanel({
   return (
     <div className="workspace-section">
       <div className="section-heading-row">
-        <div>
-          <h2>Activity Log ({activities.length})</h2>
-          <p className="muted" style={{ margin: '0.2rem 0 0' }}>
-            Owner-only audit timeline for this tracked workspace.
-          </p>
-        </div>
+        <h2>Activity Log ({activities.length})</h2>
         <button
           type="button"
           className="btn-secondary btn-compact"

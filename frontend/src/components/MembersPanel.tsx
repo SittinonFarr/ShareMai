@@ -114,13 +114,7 @@ export function MembersPanel({
   return (
     <div className="workspace-section">
       <div className="section-heading-row">
-        <div>
-          <h2>Members ({members.length + 1})</h2>
-          <p className="muted section-subtitle">
-            Invited teammates enter directly with their Google account — no guest
-            password needed.
-          </p>
-        </div>
+        <h2>Members ({members.length + 1})</h2>
         {isInvitedMember && (
           <button
             type="button"

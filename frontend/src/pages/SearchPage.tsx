@@ -134,10 +134,7 @@ export function SearchPage() {
       <h1 className="sm-greeting-title" style={{ marginBottom: '0.4rem' }}>
         Find a <strong>room</strong>
       </h1>
-      <p className="muted">
-        Enter an exact room name. Invited rooms open directly; searchable rooms
-        unlock as <strong>VIEWER</strong> with the Guest Password.
-      </p>
+      <p className="muted">Enter an exact room name.</p>
 
       {notice && (
         <div className="alert info" role="status">

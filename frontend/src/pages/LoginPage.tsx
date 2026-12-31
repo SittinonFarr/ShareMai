@@ -169,8 +169,7 @@ export function LoginPage() {
             Sign in to ShareMai
           </h1>
           <p className="card-subtitle login-subtitle">
-            Sign in with your Google account to create and collaborate in
-            ShareMai workspaces.
+            Continue with your Google account
           </p>
 
           {redirectTarget !== '/' && (

@@ -104,8 +104,7 @@ export function CreateRoomPage() {
             Create a <strong>new room</strong>
           </h1>
           <p className="muted" style={{ marginTop: '0.2rem' }}>
-            Workspaces persist until deleted. Attach up to 5 initial files (10
-            MB/file, 50 files &amp; 100 MB total cap per room).
+            5 initial files max · 100 MB room cap
           </p>
         </div>
         <Link to="/" className="btn-secondary btn-compact">
@@ -127,9 +126,7 @@ export function CreateRoomPage() {
             disabled={submitting}
             required
           />
-          <small className="field-hint">
-            3–100 characters: letters, numbers, underscores (_), or hyphens (-)
-          </small>
+          <small className="field-hint">3–100 chars (a-z, 0-9, _, -)</small>
         </div>
 
         <div className="form-field">
@@ -175,9 +172,7 @@ export function CreateRoomPage() {
               disabled={submitting}
             >
               <strong>Searchable</strong>
-              <span className="option-sub">
-                Guests can unlock as VIEWER with password
-              </span>
+              <span className="option-sub">Password unlock (VIEWER)</span>
             </button>
           </div>
         </div>
@@ -205,9 +200,7 @@ export function CreateRoomPage() {
                 {showPassword ? 'Hide' : 'Show'}
               </button>
             </div>
-            <small className="field-hint">
-              At least 4 characters. Invited members bypass this password.
-            </small>
+            <small className="field-hint">Min 4 characters.</small>
           </div>
         )}
 
@@ -229,9 +222,7 @@ export function CreateRoomPage() {
               disabled={submitting}
             >
               <strong>Off (No tracking)</strong>
-              <span className="option-sub">
-                Zero per-user activity rows recorded
-              </span>
+              <span className="option-sub">No activity logged</span>
             </button>
             <button
               type="button"
@@ -242,15 +233,9 @@ export function CreateRoomPage() {
               disabled={submitting}
             >
               <strong>On (Audit timeline)</strong>
-              <span className="option-sub">
-                Shows disclosure banner &amp; logs visits, downloads, and edits
-              </span>
+              <span className="option-sub">Logs visits &amp; actions</span>
             </button>
           </div>
-          <small className="field-hint">
-            For visitor privacy integrity, this choice cannot be changed once
-            the room is created.
-          </small>
         </div>
 
         </div>
@@ -285,9 +270,6 @@ export function CreateRoomPage() {
               Add
             </button>
           </div>
-          <small className="field-hint">
-            Works even if they have not signed into ShareMai yet.
-          </small>
 
           {members.length > 0 && (
             <ul className="member-list compact-list">

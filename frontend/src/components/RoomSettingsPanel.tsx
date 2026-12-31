@@ -173,10 +173,7 @@ export function RoomSettingsPanel({
               {trackActivity ? 'Enabled · Locked' : 'Disabled · Locked'}
             </span>
           </div>
-          <small className="field-hint">
-            Locked permanently at room creation so visitor privacy guarantees
-            never silently change.
-          </small>
+          <small className="field-hint">Locked at creation.</small>
         </div>
 
         {error && (
@@ -205,9 +202,7 @@ export function RoomSettingsPanel({
         <div>
           <strong className="danger-zone-title">Move Room to Trash</strong>
           <p className="danger-zone-text">
-            Hide this room from all members and search. You can restore it or
-            permanently purge it from Dashboard → Trash before the retention
-            window expires.
+            Recoverable from Trash until purged.
           </p>
         </div>
         <div className="danger-zone-actions">

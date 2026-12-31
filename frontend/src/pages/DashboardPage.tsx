@@ -307,8 +307,7 @@ export function DashboardPage() {
                 <strong>Trash</strong> &amp; Retention
               </h1>
               <p className="muted" style={{ marginTop: '0.2rem' }}>
-                Items stay here before permanent purge and still count toward
-                room storage caps.
+                Counts toward room quota until purged.
               </p>
             </div>
             <div className="sm-greeting-actions">
@@ -817,9 +816,7 @@ export function DashboardPage() {
                     </span>
                     <div className="sm-room-row-text">
                       <span className="sm-room-row-name">New Room</span>
-                      <span className="sm-room-row-sub">
-                        Private or searchable workspace
-                      </span>
+                      <span className="sm-room-row-sub">Create workspace</span>
                     </div>
                   </div>
                   <ArrowUpRightIcon size={16} />
@@ -831,9 +828,7 @@ export function DashboardPage() {
                     </span>
                     <div className="sm-room-row-text">
                       <span className="sm-room-row-name">Find Room</span>
-                      <span className="sm-room-row-sub">
-                        Unlock with guest password
-                      </span>
+                      <span className="sm-room-row-sub">Join by name</span>
                     </div>
                   </div>
                   <ArrowUpRightIcon size={16} />
@@ -853,8 +848,8 @@ export function DashboardPage() {
               </p>
               <p className="sm-highlight-text">
                 {trashCount === 0
-                  ? 'Deleted rooms and files appear here for recovery before permanent purge.'
-                  : 'Restore items or purge permanently to reclaim storage immediately.'}
+                  ? 'No deleted items pending.'
+                  : 'Recover or purge deleted items.'}
               </p>
               <button
                 type="button"
