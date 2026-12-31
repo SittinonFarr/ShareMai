@@ -41,6 +41,9 @@ services:
       GCS_BUCKET_NAME: ""
       JWT_SECRET: ${JWT_SECRET:-change_me_to_a_long_random_secret_min_32_chars}
       CLEANUP_SECRET: ${CLEANUP_SECRET:-change_me_to_a_long_cleanup_secret_min_16_chars}
+      INTERNAL_CALLBACK_SECRET: ${INTERNAL_CALLBACK_SECRET:-change_me_to_a_long_internal_secret_min_24_chars}
+      INSPECTOR_MODE: ${INSPECTOR_MODE:-local}
+      PUBSUB_FILE_UPLOADED_TOPIC: ${PUBSUB_FILE_UPLOADED_TOPIC:-sharemai-file-uploaded}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000}

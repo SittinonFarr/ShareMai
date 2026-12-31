@@ -77,4 +77,50 @@ describe('LocalStorageProvider', () => {
 
     await expect(fs.access(path.join(tempDir, key))).rejects.toThrow();
   });
+
+  it('reads uploaded object bytes via readObject and rejects path traversal', async () => {
+    const key = 'folders/f1/read-me.txt';
+    await provider.upload(key, Buffer.from('hello bytes'), 'text/plain');
+
+    const bytes = await provider.readObject(key);
+    expect(bytes.toString('utf8')).toBe('hello bytes');
+
+    await expect(provider.readObject('../secret.txt')).rejects.toThrow(
+      /Invalid storage key/i,
+    );
+  });
+
+  it('signs a local-preview JWT URL for whitelisted MIME types and rejects unsafe HTML/SVG', async () => {
+    const urlStr = await provider.getPreviewUrl(
+      'previews/f1/file1.webp',
+      'image/webp',
+      120,
+    );
+    const parsed = new URL(urlStr);
+
+    expect(`${parsed.origin}${parsed.pathname}`).toBe(
+      `${PUBLIC_API_URL}/api/files/local-preview`,
+    );
+    const token = parsed.searchParams.get('token');
+    expect(token).toBeTruthy();
+
+    const payload = jwtService.verify<{
+      storageKey: string;
+      contentType: string;
+      purpose: string;
+      iat: number;
+      exp: number;
+    }>(token!);
+    expect(payload.storageKey).toBe('previews/f1/file1.webp');
+    expect(payload.contentType).toBe('image/webp');
+    expect(payload.purpose).toBe('local-preview');
+    expect(payload.exp - payload.iat).toBe(120);
+
+    await expect(
+      provider.getPreviewUrl('folders/f1/evil.html', 'text/html', 120),
+    ).rejects.toThrow(/Unsafe inline preview MIME type/i);
+    await expect(
+      provider.getPreviewUrl('folders/f1/evil.svg', 'image/svg+xml', 120),
+    ).rejects.toThrow(/Unsafe inline preview MIME type/i);
+  });
 });

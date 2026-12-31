@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
+import { FileInspectionDispatcher } from '../src/messaging/file-inspection.dispatcher';
 import { signInDevUser } from './e2e-auth.helper';
 
 async function fileExists(targetPath: string): Promise<boolean> {
@@ -93,6 +94,9 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
   }, 15_000);
 
   afterEach(async () => {
+    if (app) {
+      await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
+    }
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "notifications"');
       await dataSource.query('DELETE FROM "folder_activities"');
@@ -308,14 +312,15 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
       .expect(200);
     expect(earlySweep.body).toEqual({ deletedFolders: 0, deletedFiles: 0 });
 
-    // Create a second active room with a QUARANTINED file leftover
+    // Create a second active room and simulate a QUARANTINED file with leftover storage key
     const activeRoom = await request(app.getHttpServer())
       .post('/api/folders')
       .set('Authorization', `Bearer ${aliceToken}`)
       .field('name', 'active_room_for_q')
       .field('isSearchable', 'false')
-      .attach('files', Buffer.from('bad bytes'), 'spoof.png')
+      .attach('files', Buffer.from('leftover bytes'), 'leftover.txt')
       .expect(201);
+    await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
     const activeFiles = (await dataSource.query(
       'SELECT "id", "storage_key" FROM "files" WHERE "folder_id" = $1',
       [activeRoom.body.id],
@@ -369,6 +374,7 @@ describe('Soft-Delete Trash, Restore & Automated Sweeper (e2e)', () => {
       .field('isSearchable', 'false')
       .attach('files', Buffer.from('fresh'), 'fresh.txt')
       .expect(201);
+    await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
 
     // Immediate permanent room delete (?permanent=true) removes DB + storage and frees name right away
     const permRoomDel = await request(app.getHttpServer())

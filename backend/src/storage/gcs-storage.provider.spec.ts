@@ -4,13 +4,14 @@ import { GcsStorageProvider } from './gcs-storage.provider';
 function createMockStorage() {
   const fileMocks = new Map<
     string,
-    { save: jest.Mock; getSignedUrl: jest.Mock; delete: jest.Mock }
+    { save: jest.Mock; download: jest.Mock; getSignedUrl: jest.Mock; delete: jest.Mock }
   >();
   const getFileMock = (key: string) => {
     let entry = fileMocks.get(key);
     if (!entry) {
       entry = {
         save: jest.fn().mockResolvedValue(undefined),
+        download: jest.fn().mockResolvedValue([Buffer.from('downloaded-bytes')]),
         getSignedUrl: jest.fn().mockResolvedValue(['https://storage.googleapis.com/signed']),
         delete: jest.fn().mockResolvedValue(undefined),
       };
@@ -158,5 +159,44 @@ describe('GcsStorageProvider', () => {
     await expect(provider.deleteObjects([key])).rejects.toThrow(
       'Permission denied',
     );
+  });
+
+  it('downloads object bytes via readObject', async () => {
+    const { storage, getFileMock } = createMockStorage();
+    const provider = new GcsStorageProvider(bucketName, storage);
+    const key = 'folders/f1/sample.txt';
+
+    const buf = await provider.readObject(key);
+    expect(buf.toString('utf8')).toBe('downloaded-bytes');
+    expect(getFileMock(key).download).toHaveBeenCalledTimes(1);
+  });
+
+  it('generates an inline signed preview URL for whitelisted MIME types and rejects HTML/SVG', async () => {
+    const fixedNow = 1_700_000_000_000;
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(fixedNow);
+    try {
+      const { storage, getFileMock } = createMockStorage();
+      const provider = new GcsStorageProvider(bucketName, storage);
+      const key = 'previews/folder-1/file-1.webp';
+
+      const url = await provider.getPreviewUrl(key, 'image/webp', 120);
+      expect(url).toBe('https://storage.googleapis.com/signed');
+      expect(getFileMock(key).getSignedUrl).toHaveBeenCalledWith({
+        version: 'v4',
+        action: 'read',
+        expires: fixedNow + 120_000,
+        responseDisposition: 'inline',
+        responseType: 'image/webp',
+      });
+
+      await expect(
+        provider.getPreviewUrl('folders/f1/evil.html', 'text/html', 120),
+      ).rejects.toThrow(/Unsafe inline preview MIME type/i);
+      await expect(
+        provider.getPreviewUrl('folders/f1/evil.svg', 'image/svg+xml', 120),
+      ).rejects.toThrow(/Unsafe inline preview MIME type/i);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

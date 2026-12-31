@@ -46,6 +46,9 @@ export class FileEntity {
   @Column({ name: 'preview_key', type: 'text', nullable: true })
   previewKey: string | null;
 
+  @Column({ name: 'preview_snippet', type: 'text', nullable: true })
+  previewSnippet: string | null;
+
   @Column({ name: 'mime_type', type: 'varchar', length: 120 })
   mimeType: string;
 
@@ -54,6 +57,15 @@ export class FileEntity {
 
   @Column({ name: 'scan_status', type: 'varchar', length: 16, default: 'SCANNING' })
   scanStatus: FileScanStatus;
+
+  @Column({ name: 'scan_reason', type: 'varchar', length: 255, nullable: true })
+  scanReason: string | null;
+
+  @Column({ type: 'char', length: 64, nullable: true })
+  sha256: string | null;
+
+  @Column({ name: 'scanned_at', type: 'timestamptz', nullable: true })
+  scannedAt: Date | null;
 
   @Column({ name: 'deleted_at', type: 'timestamptz', nullable: true })
   deletedAt: Date | null;

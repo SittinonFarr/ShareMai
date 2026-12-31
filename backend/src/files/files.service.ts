@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   GoneException,
   Inject,
@@ -23,9 +24,15 @@ import {
   DEFAULT_TRASH_RETENTION_MINUTES,
   DOWNLOAD_URL_EXPIRES_IN_SECONDS,
   LOCAL_DOWNLOAD_TOKEN_PURPOSE,
+  LOCAL_PREVIEW_TOKEN_PURPOSE,
   MAX_ACTIVE_FILES_PER_ROOM,
   MAX_ROOM_STORAGE_BYTES,
+  PREVIEW_URL_EXPIRES_IN_SECONDS,
   RoomRole,
+  SAFE_IMAGE_MIME_TYPES,
+  SAFE_INLINE_PREVIEW_MIME_TYPES,
+  TEXT_PREVIEW_EXTENSIONS,
+  TEXT_PREVIEW_MIME_TYPES,
 } from '../common/constants';
 import {
   buildAttachmentContentDisposition,
@@ -47,6 +54,7 @@ import {
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
 import { resolveSafeLocalPath } from '../storage/local-path.util';
 import {
   STORAGE_PROVIDER,
@@ -65,6 +73,44 @@ export interface LocalDownloadFile {
   contentDisposition: string;
   sizeBytes: number;
 }
+
+export interface LocalPreviewFile {
+  filePath: string;
+  contentType: string;
+  sizeBytes: number;
+}
+
+export type FilePreviewResult =
+  | {
+      previewType: 'image';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      previewUrl: string;
+      thumbnailUrl: string | null;
+      expiresInSeconds: number;
+    }
+  | {
+      previewType: 'pdf';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      previewUrl: string;
+      expiresInSeconds: number;
+    }
+  | {
+      previewType: 'text';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      snippet: string;
+    }
+  | {
+      previewType: 'none';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+    };
 
 export interface UploadRoomFilesResult {
   files: RoomFileItem[];
@@ -102,6 +148,36 @@ interface LocalDownloadTokenPayload {
   purpose?: unknown;
 }
 
+interface LocalPreviewTokenPayload {
+  storageKey?: unknown;
+  contentType?: unknown;
+  purpose?: unknown;
+}
+
+const SAFE_IMAGE_SET = new Set<string>(SAFE_IMAGE_MIME_TYPES);
+const SAFE_INLINE_PREVIEW_SET = new Set<string>(SAFE_INLINE_PREVIEW_MIME_TYPES);
+const TEXT_PREVIEW_EXT_SET = new Set<string>(TEXT_PREVIEW_EXTENSIONS);
+const TEXT_PREVIEW_MIME_SET = new Set<string>(TEXT_PREVIEW_MIME_TYPES);
+
+function normalizeMime(mime: string): string {
+  return mime.split(';')[0]?.trim().toLowerCase() || 'application/octet-stream';
+}
+
+function assertFileVerifiedForAccess(file: FileEntity): void {
+  if (file.scanStatus === 'SCANNING') {
+    throw new ConflictException(
+      'File is still being scanned for security. Please try again in a moment.',
+    );
+  }
+  if (file.scanStatus === 'QUARANTINED') {
+    throw new ForbiddenException(
+      file.scanReason
+        ? `File was quarantined: ${file.scanReason}`
+        : 'File was quarantined by security inspection and cannot be accessed.',
+    );
+  }
+}
+
 interface RoomUsageRow {
   file_count: number | string;
   used_storage_bytes: number | string;
@@ -122,6 +198,7 @@ export class FilesService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService<EnvConfig, true>,
     private readonly activitiesService: ActivitiesService,
+    private readonly fileInspectionDispatcher: FileInspectionDispatcher,
   ) {}
 
   async uploadRoomFiles(
@@ -182,6 +259,7 @@ export class FilesService {
               storageKey: item.storageKey,
               mimeType: item.mimeType,
               sizeBytes: item.sizeBytes,
+              scanStatus: 'SCANNING',
             }),
           );
           const persisted = await manager.save(FileEntity, entities);
@@ -218,7 +296,7 @@ export class FilesService {
           avatarUrl: null,
         };
 
-    // Post-commit activity writes run OUTSIDE storage rollback scope.
+    // Post-commit activity & async inspection dispatch run OUTSIDE storage rollback scope.
     try {
       for (const entity of savedFiles) {
         await this.activitiesService.recordActivity(room, {
@@ -233,10 +311,17 @@ export class FilesService {
             mimeType: entity.mimeType,
           },
         });
+        await this.fileInspectionDispatcher.dispatchFileUploaded({
+          fileId: entity.id,
+          folderId,
+          storageKey: entity.storageKey,
+          originalName: entity.originalName,
+          declaredMimeType: entity.mimeType,
+        });
       }
     } catch (sideEffectError) {
       this.logger.error(
-        `Post-commit file upload activity write failed for room ${folderId}: ${
+        `Post-commit file upload activity/inspection dispatch failed for room ${folderId}: ${
           sideEffectError instanceof Error
             ? sideEffectError.message
             : String(sideEffectError)
@@ -501,6 +586,12 @@ export class FilesService {
       throw new NotFoundException('File not found');
     }
 
+    assertFileVerifiedForAccess(file);
+
+    if (!file.storageKey) {
+      throw new NotFoundException('File content is no longer available');
+    }
+
     const downloadUrl = await this.storageProvider.getDownloadUrl(
       file.storageKey,
       file.originalName,
@@ -522,6 +613,145 @@ export class FilesService {
     return {
       downloadUrl,
       expiresInSeconds: DOWNLOAD_URL_EXPIRES_IN_SECONDS,
+    };
+  }
+
+  async getFilePreview(
+    room: TrackableFolderRef,
+    actor: AuthenticatedUser,
+    fileId: string,
+    ipAddress: string | null = null,
+  ): Promise<FilePreviewResult> {
+    const folderId = room.id;
+    const file = await this.fileRepository.findOne({
+      where: { id: fileId, folderId, deletedAt: IsNull() },
+    });
+    if (!file) {
+      throw new NotFoundException('File not found');
+    }
+
+    assertFileVerifiedForAccess(file);
+
+    const mime = normalizeMime(file.mimeType);
+    const ext = path.extname(file.originalName.trim()).toLowerCase();
+    let result: FilePreviewResult;
+
+    if (SAFE_IMAGE_SET.has(mime)) {
+      if (!file.storageKey) {
+        throw new NotFoundException('File content is no longer available');
+      }
+      const [previewUrl, thumbnailUrl] = await Promise.all([
+        this.storageProvider.getPreviewUrl(
+          file.storageKey,
+          mime,
+          PREVIEW_URL_EXPIRES_IN_SECONDS,
+        ),
+        file.previewKey
+          ? this.storageProvider.getPreviewUrl(
+              file.previewKey,
+              'image/webp',
+              PREVIEW_URL_EXPIRES_IN_SECONDS,
+            )
+          : Promise.resolve(null),
+      ]);
+      result = {
+        previewType: 'image',
+        originalName: file.originalName,
+        mimeType: mime,
+        sha256: file.sha256 ?? null,
+        previewUrl,
+        thumbnailUrl,
+        expiresInSeconds: PREVIEW_URL_EXPIRES_IN_SECONDS,
+      };
+    } else if (mime === 'application/pdf') {
+      if (!file.storageKey) {
+        throw new NotFoundException('File content is no longer available');
+      }
+      const previewUrl = await this.storageProvider.getPreviewUrl(
+        file.storageKey,
+        'application/pdf',
+        PREVIEW_URL_EXPIRES_IN_SECONDS,
+      );
+      result = {
+        previewType: 'pdf',
+        originalName: file.originalName,
+        mimeType: mime,
+        sha256: file.sha256 ?? null,
+        previewUrl,
+        expiresInSeconds: PREVIEW_URL_EXPIRES_IN_SECONDS,
+      };
+    } else if (
+      file.previewSnippet !== null ||
+      TEXT_PREVIEW_EXT_SET.has(ext) ||
+      TEXT_PREVIEW_MIME_SET.has(mime)
+    ) {
+      result = {
+        previewType: 'text',
+        originalName: file.originalName,
+        mimeType: mime,
+        sha256: file.sha256 ?? null,
+        snippet: file.previewSnippet ?? '',
+      };
+    } else {
+      result = {
+        previewType: 'none',
+        originalName: file.originalName,
+        mimeType: mime,
+        sha256: file.sha256 ?? null,
+      };
+    }
+
+    await this.activitiesService.recordActivity(room, {
+      action: 'FILE_PREVIEWED',
+      actorUserId: actor.userId,
+      actorEmail: actor.email,
+      fileId: file.id,
+      ipAddress,
+      metadata: {
+        fileName: file.originalName,
+        previewType: result.previewType,
+      },
+    });
+
+    return result;
+  }
+
+  async resolveLocalPreview(
+    token: string | undefined,
+  ): Promise<LocalPreviewFile> {
+    const driver = this.configService.get('STORAGE_DRIVER', { infer: true });
+    if (driver !== 'local') {
+      throw new NotFoundException('Local preview endpoint is not enabled');
+    }
+
+    if (typeof token !== 'string' || !token.trim()) {
+      throw new UnauthorizedException('Missing preview token');
+    }
+
+    let payload: LocalPreviewTokenPayload;
+    try {
+      payload = this.jwtService.verify<LocalPreviewTokenPayload>(token.trim());
+    } catch {
+      throw new UnauthorizedException('Invalid or expired preview token');
+    }
+
+    if (
+      payload.purpose !== LOCAL_PREVIEW_TOKEN_PURPOSE ||
+      typeof payload.storageKey !== 'string' ||
+      !payload.storageKey ||
+      typeof payload.contentType !== 'string' ||
+      !SAFE_INLINE_PREVIEW_SET.has(payload.contentType)
+    ) {
+      throw new ForbiddenException('Unsafe or invalid preview token payload');
+    }
+
+    const { filePath, sizeBytes } = await this.resolveVerifiedLocalFile(
+      payload.storageKey,
+    );
+    return {
+      filePath,
+      contentType: payload.contentType,
+      sizeBytes,
     };
   }
 
@@ -554,13 +784,29 @@ export class FilesService {
       throw new UnauthorizedException('Invalid download token payload');
     }
 
+    const { filePath, sizeBytes } = await this.resolveVerifiedLocalFile(
+      payload.storageKey,
+    );
+
+    return {
+      filePath,
+      contentDisposition: buildAttachmentContentDisposition(
+        payload.originalName,
+      ),
+      sizeBytes,
+    };
+  }
+
+  private async resolveVerifiedLocalFile(
+    storageKey: string,
+  ): Promise<{ filePath: string; sizeBytes: number }> {
     const storageDir = this.configService.get('LOCAL_STORAGE_DIR', {
       infer: true,
     });
 
     let targetPath: string;
     try {
-      targetPath = resolveSafeLocalPath(storageDir, payload.storageKey);
+      targetPath = resolveSafeLocalPath(storageDir, storageKey);
     } catch {
       throw new ForbiddenException('Invalid storage key');
     }
@@ -592,9 +838,6 @@ export class FilesService {
 
     return {
       filePath: realTarget,
-      contentDisposition: buildAttachmentContentDisposition(
-        payload.originalName,
-      ),
       sizeBytes: lstat.size,
     };
   }

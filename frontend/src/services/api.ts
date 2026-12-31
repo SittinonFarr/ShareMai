@@ -10,6 +10,7 @@ export const GOOGLE_CLIENT_ID =
 export type MemberRole = 'EDITOR' | 'VIEWER';
 export type RoomRole = 'OWNER' | MemberRole;
 export type RoomAccessType = 'owner' | 'member' | 'guest';
+export type FileScanStatus = 'SCANNING' | 'VERIFIED' | 'QUARANTINED';
 
 export type ActivityAction =
   | 'ROOM_CREATED'
@@ -213,10 +214,49 @@ export interface RoomFileItem {
   description: string;
   mimeType: string;
   sizeBytes: number;
+  scanStatus: FileScanStatus;
+  scanReason: string | null;
+  sha256: string | null;
+  previewSnippet: string | null;
+  hasPreviewImage: boolean;
+  thumbnailUrl: string | null;
+  scannedAt: string | null;
   uploadedBy: AuthUser;
   createdAt: string;
   updatedAt: string;
 }
+
+export type FilePreviewResponse =
+  | {
+      previewType: 'image';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      previewUrl: string;
+      thumbnailUrl: string | null;
+      expiresInSeconds: number;
+    }
+  | {
+      previewType: 'pdf';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      previewUrl: string;
+      expiresInSeconds: number;
+    }
+  | {
+      previewType: 'text';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+      snippet: string;
+    }
+  | {
+      previewType: 'none';
+      originalName: string;
+      mimeType: string;
+      sha256: string | null;
+    };
 
 export interface RoomDetailsResponse {
   id: string;
@@ -737,6 +777,17 @@ export function getFileDownloadUrl(
 ): Promise<DownloadUrlResponse> {
   return requestJson<DownloadUrlResponse>(
     `${API_BASE_URL}/api/folders/${encodeURIComponent(folderName)}/files/${encodeURIComponent(fileId)}/download`,
+    { headers: buildRoomHeaders(roomAccessToken) },
+  );
+}
+
+export function getFilePreview(
+  folderName: string,
+  fileId: string,
+  roomAccessToken?: string | null,
+): Promise<FilePreviewResponse> {
+  return requestJson<FilePreviewResponse>(
+    `${API_BASE_URL}/api/folders/${encodeURIComponent(folderName)}/files/${encodeURIComponent(fileId)}/preview`,
     { headers: buildRoomHeaders(roomAccessToken) },
   );
 }

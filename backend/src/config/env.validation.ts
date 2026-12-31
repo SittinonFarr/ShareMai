@@ -1,6 +1,7 @@
 import { DEFAULT_TRASH_RETENTION_MINUTES } from '../common/constants';
 
 export type StorageDriver = 'local' | 'gcs';
+export type InspectorMode = 'local' | 'pubsub';
 
 export interface DatabaseEnvConfig {
   DB_HOST: string;
@@ -19,6 +20,9 @@ export interface EnvConfig extends DatabaseEnvConfig {
   GCS_BUCKET_NAME: string;
   JWT_SECRET: string;
   CLEANUP_SECRET: string;
+  INTERNAL_CALLBACK_SECRET: string;
+  INSPECTOR_MODE: InspectorMode;
+  PUBSUB_FILE_UPLOADED_TOPIC: string;
   GOOGLE_CLIENT_ID: string;
   FRONTEND_ORIGIN: string;
   PUBLIC_API_URL: string;
@@ -151,6 +155,24 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
 
   const jwtSecret = requireString(raw, 'JWT_SECRET');
   const cleanupSecret = requireString(raw, 'CLEANUP_SECRET');
+  const rawInspectorMode = readString(raw, 'INSPECTOR_MODE') || 'local';
+  if (rawInspectorMode !== 'local' && rawInspectorMode !== 'pubsub') {
+    throw new Error(
+      `Invalid INSPECTOR_MODE: "${rawInspectorMode}". Expected "local" or "pubsub"`,
+    );
+  }
+  const inspectorMode: InspectorMode = rawInspectorMode;
+  const pubsubFileUploadedTopic =
+    readString(raw, 'PUBSUB_FILE_UPLOADED_TOPIC') || 'sharemai-file-uploaded';
+  const internalCallbackSecret = readString(raw, 'INTERNAL_CALLBACK_SECRET');
+  if (
+    (nodeEnv === 'production' || inspectorMode === 'pubsub') &&
+    !internalCallbackSecret
+  ) {
+    throw new Error(
+      'Missing required environment variable: INTERNAL_CALLBACK_SECRET',
+    );
+  }
   const googleClientId = readString(raw, 'GOOGLE_CLIENT_ID');
   if (nodeEnv === 'production' && !googleClientId) {
     throw new Error(
@@ -178,6 +200,9 @@ export function validateEnv(raw: Record<string, unknown>): EnvConfig {
     GCS_BUCKET_NAME: gcsBucketName,
     JWT_SECRET: jwtSecret,
     CLEANUP_SECRET: cleanupSecret,
+    INTERNAL_CALLBACK_SECRET: internalCallbackSecret,
+    INSPECTOR_MODE: inspectorMode,
+    PUBSUB_FILE_UPLOADED_TOPIC: pubsubFileUploadedTopic,
     GOOGLE_CLIENT_ID: googleClientId,
     FRONTEND_ORIGIN: frontendOrigin,
     PUBLIC_API_URL: publicApiUrl,

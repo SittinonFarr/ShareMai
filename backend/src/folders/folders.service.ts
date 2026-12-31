@@ -29,6 +29,7 @@ import {
   MEMBER_ROLES,
   MIN_GUEST_PASSWORD_LENGTH,
   MemberRole,
+  PREVIEW_URL_EXPIRES_IN_SECONDS,
   ROOM_GUEST_JWT_TTL_SECONDS,
   ROOM_GUEST_TOKEN_PURPOSE,
   RoomRole,
@@ -57,6 +58,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   STORAGE_PROVIDER,
@@ -342,6 +344,7 @@ export class FoldersService {
     private readonly activitiesService: ActivitiesService,
     private readonly notificationsService: NotificationsService,
     private readonly configService: ConfigService<EnvConfig, true>,
+    private readonly fileInspectionDispatcher: FileInspectionDispatcher,
   ) {}
 
   private getTrashRetentionMinutes(): number {
@@ -568,6 +571,7 @@ export class FoldersService {
               storageKey: item.storageKey,
               mimeType: item.mimeType,
               sizeBytes: item.sizeBytes,
+              scanStatus: 'SCANNING',
             }),
           );
           await manager.save(FileEntity, fileEntities);
@@ -633,6 +637,13 @@ export class FoldersService {
             sizeBytes: item.sizeBytes,
             mimeType: item.mimeType,
           },
+        });
+        await this.fileInspectionDispatcher.dispatchFileUploaded({
+          fileId: item.id,
+          folderId: savedFolder.id,
+          storageKey: item.storageKey,
+          originalName: item.originalName,
+          declaredMimeType: item.mimeType,
         });
       }
     } catch (sideEffectError) {
@@ -824,6 +835,24 @@ export class FoldersService {
       },
     });
 
+    const fileItems = await Promise.all(
+      files.map(async (file) => {
+        let thumbnailUrl: string | null = null;
+        if (file.scanStatus === 'VERIFIED' && file.previewKey) {
+          try {
+            thumbnailUrl = await this.storageProvider.getPreviewUrl(
+              file.previewKey,
+              'image/webp',
+              PREVIEW_URL_EXPIRES_IN_SECONDS,
+            );
+          } catch {
+            thumbnailUrl = null;
+          }
+        }
+        return toRoomFileItem(file, undefined, thumbnailUrl);
+      }),
+    );
+
     return {
       id: folder.id,
       name: folder.name,
@@ -840,7 +869,7 @@ export class FoldersService {
       fileCount: files.length,
       maxFileCount: MAX_ACTIVE_FILES_PER_ROOM,
       members: members.map(toMemberItem),
-      files: files.map((file) => toRoomFileItem(file)),
+      files: fileItems,
     };
   }
 

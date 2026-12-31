@@ -12,7 +12,29 @@ export const BCRYPT_COST = 10;
 export const ROOM_GUEST_JWT_TTL_SECONDS = 3600;
 export const ROOM_GUEST_TOKEN_PURPOSE = 'room-guest';
 export const DOWNLOAD_URL_EXPIRES_IN_SECONDS = 60;
+export const PREVIEW_URL_EXPIRES_IN_SECONDS = 60;
 export const LOCAL_DOWNLOAD_TOKEN_PURPOSE = 'local-download';
+export const LOCAL_PREVIEW_TOKEN_PURPOSE = 'local-preview';
+
+export const SAFE_IMAGE_MIME_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+] as const;
+
+export const SAFE_INLINE_PREVIEW_MIME_TYPES = [
+  ...SAFE_IMAGE_MIME_TYPES,
+  'application/pdf',
+] as const;
+
+export const TEXT_PREVIEW_EXTENSIONS = ['.txt', '.md', '.json', '.csv'] as const;
+export const TEXT_PREVIEW_MIME_TYPES = [
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'application/json',
+] as const;
 
 export const MEMBER_ROLES = ['EDITOR', 'VIEWER'] as const;
 export type MemberRole = (typeof MEMBER_ROLES)[number];

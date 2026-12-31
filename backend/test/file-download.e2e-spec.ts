@@ -8,6 +8,7 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
 import { FileEntity } from '../src/database/entities/file.entity';
+import { FileInspectionDispatcher } from '../src/messaging/file-inspection.dispatcher';
 import { signInDevUser } from './e2e-auth.helper';
 
 async function clearDirectory(dir: string): Promise<void> {
@@ -53,6 +54,7 @@ describe('File download (e2e)', () => {
         contentType: file.contentType ?? 'text/plain',
       });
     expect(created.status).toBe(201);
+    await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
 
     const verified = await request(app.getHttpServer())
       .post(`/api/folders/${name}/verify`)
@@ -126,7 +128,11 @@ describe('File download (e2e)', () => {
   }, 15_000);
 
   afterEach(async () => {
+    if (app) {
+      await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
+    }
     if (dataSource?.isInitialized) {
+      await dataSource.query('DELETE FROM "notifications"');
       await dataSource.query('DELETE FROM "folders"');
       await dataSource.query('DELETE FROM "users"');
     }
@@ -187,9 +193,9 @@ describe('File download (e2e)', () => {
   describe('GET /api/files/local-download', () => {
     it('streams exact bytes with attachment, nosniff, and octet-stream headers', async () => {
       const room = await createSearchableRoom('dl_stream', 'secret', {
-        name: 'payload.html',
-        content: '<script>alert(1)</script>',
-        contentType: 'text/html',
+        name: 'report.txt',
+        content: 'ShareMai verified attachment payload',
+        contentType: 'text/plain',
       });
 
       const urlRes = await request(app.getHttpServer())
@@ -209,14 +215,14 @@ describe('File download (e2e)', () => {
 
       expect(downloadRes.status).toBe(200);
       expect(downloadRes.headers['content-disposition']).toContain(
-        'attachment; filename="payload.html"',
+        'attachment; filename="report.txt"',
       );
       expect(downloadRes.headers['x-content-type-options']).toBe('nosniff');
       expect(downloadRes.headers['content-type']).toBe(
         'application/octet-stream',
       );
       expect((downloadRes.body as Buffer).toString('utf8')).toBe(
-        '<script>alert(1)</script>',
+        'ShareMai verified attachment payload',
       );
     });
 

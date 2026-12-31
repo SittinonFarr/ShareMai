@@ -13,6 +13,7 @@ import { buildTypeOrmOptions } from './database/database.config';
 import { FilesModule } from './files/files.module';
 import { FoldersModule } from './folders/folders.module';
 import { HealthController } from './health/health.controller';
+import { MessagingModule } from './messaging/messaging.module';
 import { NotificationsModule } from './notifications/notifications.module';
 
 @Module({
@@ -38,6 +39,7 @@ import { NotificationsModule } from './notifications/notifications.module';
     AuthModule,
     NotificationsModule,
     ActivitiesModule,
+    MessagingModule,
     FoldersModule,
     FilesModule,
     CleanupModule,

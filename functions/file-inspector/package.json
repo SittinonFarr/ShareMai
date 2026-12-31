@@ -1,0 +1,25 @@
+{
+  "name": "sharemai-file-inspector",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cloud Function (Gen 2) async Magic-Byte inspector, SHA-256 hasher, and safe preview generator for ShareMai v2",
+  "main": "dist/index.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "gcp-build": "npm run build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "npm run build && node --test dist/*.test.js"
+  },
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.5",
+    "@google-cloud/storage": "^7.14.0",
+    "sharp": "^0.33.5"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.10",
+    "typescript": "^5.7.2"
+  }
+}

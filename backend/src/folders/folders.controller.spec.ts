@@ -16,6 +16,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
 import { NotificationsService } from '../notifications/notifications.service';
 import { STORAGE_PROVIDER } from '../storage/storage.interface';
 import { UsersService } from '../users/users.service';
@@ -83,9 +84,15 @@ describe('FoldersController (trackActivity immutability & Owner-only Activity Lo
           provide: STORAGE_PROVIDER,
           useValue: {
             upload: jest.fn(),
+            readObject: jest.fn(),
             getDownloadUrl: jest.fn(),
+            getPreviewUrl: jest.fn(),
             deleteObjects: jest.fn(),
           },
+        },
+        {
+          provide: FileInspectionDispatcher,
+          useValue: { dispatchFileUploaded: jest.fn() },
         },
         { provide: ActivitiesService, useValue: activitiesService },
         {

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { FileEntity } from '../database/entities/file.entity';
 import { StorageProvider } from '../storage/storage.interface';
 import { UserProfile, toUserProfile } from '../users/users.service';
+import { FileScanStatus } from './constants';
 import { sanitizeOriginalName, toSafeStorageSlug } from './filename.sanitizer';
 
 export interface RoomFileItem {
@@ -10,6 +11,13 @@ export interface RoomFileItem {
   description: string;
   mimeType: string;
   sizeBytes: number;
+  scanStatus: FileScanStatus;
+  scanReason: string | null;
+  sha256: string | null;
+  previewSnippet: string | null;
+  hasPreviewImage: boolean;
+  thumbnailUrl: string | null;
+  scannedAt: string | null;
   uploadedBy: UserProfile;
   createdAt: string;
   updatedAt: string;
@@ -34,6 +42,7 @@ export function computePasswordVersion(passwordHash: string): string {
 export function toRoomFileItem(
   file: FileEntity,
   fallbackUser?: UserProfile,
+  thumbnailUrl: string | null = null,
 ): RoomFileItem {
   const uploadedBy: UserProfile = file.uploadedByUser
     ? toUserProfile(file.uploadedByUser)
@@ -50,6 +59,13 @@ export function toRoomFileItem(
     description: file.description ?? '',
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
+    scanStatus: file.scanStatus ?? 'SCANNING',
+    scanReason: file.scanReason ?? null,
+    sha256: file.sha256 ?? null,
+    previewSnippet: file.previewSnippet ?? null,
+    hasPreviewImage: Boolean(file.previewKey),
+    thumbnailUrl,
+    scannedAt: file.scannedAt ? new Date(file.scannedAt).toISOString() : null,
     uploadedBy,
     createdAt: new Date(file.createdAt ?? new Date()).toISOString(),
     updatedAt: new Date(

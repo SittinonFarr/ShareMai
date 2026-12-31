@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { ActivitiesService } from '../activities/activities.service';
 import { configureApp } from '../app.setup';
 import { LOCAL_DOWNLOAD_TOKEN_PURPOSE } from '../common/constants';
+import { InternalSecretGuard } from '../common/guards/internal-secret.guard';
 import { RoomAccessGuard } from '../common/guards/room-access.guard';
 import { USER_SESSION_PURPOSE, UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { EnvConfig } from '../config/env.validation';
@@ -15,6 +16,8 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
+import { FileScanProcessorService } from '../messaging/file-scan-processor.service';
 import { STORAGE_PROVIDER } from '../storage/storage.interface';
 import { FilesController } from './files.controller';
 import { FilesService } from './files.service';
@@ -40,6 +43,7 @@ describe('FilesController (GCS mode & RBAC)', () => {
         FilesService,
         UserJwtGuard,
         RoomAccessGuard,
+        InternalSecretGuard,
         { provide: ConfigService, useValue: configService },
         { provide: JwtService, useValue: jwtService },
         {
@@ -66,7 +70,9 @@ describe('FilesController (GCS mode & RBAC)', () => {
           provide: STORAGE_PROVIDER,
           useValue: {
             upload: jest.fn(),
+            readObject: jest.fn(),
             getDownloadUrl: jest.fn(),
+            getPreviewUrl: jest.fn(),
             deleteObjects: jest.fn(),
           },
         },
@@ -75,6 +81,14 @@ describe('FilesController (GCS mode & RBAC)', () => {
           useValue: {
             recordActivity: jest.fn().mockResolvedValue(null),
           },
+        },
+        {
+          provide: FileInspectionDispatcher,
+          useValue: { dispatchFileUploaded: jest.fn() },
+        },
+        {
+          provide: FileScanProcessorService,
+          useValue: { applyScanResult: jest.fn() },
         },
       ],
     }).compile();

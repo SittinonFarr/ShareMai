@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ActivityLogPanel } from '../components/ActivityLogPanel';
 import { FileDropzone, formatBytes } from '../components/FileDropzone';
+import { FilePreviewModal } from '../components/FilePreviewModal';
 import { MembersPanel } from '../components/MembersPanel';
 import { PrivacyBanner } from '../components/PrivacyBanner';
 import { RoomSettingsPanel } from '../components/RoomSettingsPanel';
@@ -10,13 +11,20 @@ import {
   ApiError,
   deleteRoomFile,
   getFileDownloadUrl,
+  getFilePreview,
   getRoomDetails,
   updateRoomFile,
   uploadRoomFiles,
+  type FilePreviewResponse,
   type RoomDetailsResponse,
   type RoomFileItem,
 } from '../services/api';
 import { clearFolderToken, getFolderToken } from '../services/folderSession';
+import {
+  formatShortSha256,
+  getSafePreviewCategory,
+  hasScanningFiles,
+} from '../utils/filePreview';
 import {
   formatTimestamp,
   validateClientUploadFiles,
@@ -59,10 +67,16 @@ export function RoomPage({
   const [fileActionError, setFileActionError] = useState<string | null>(null);
   const [fileActionNotice, setFileActionNotice] = useState<string | null>(null);
 
-  // Download state (all roles)
+  // Download & Safe Preview state (all roles)
   const [downloadingFileIds, setDownloadingFileIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [previewTarget, setPreviewTarget] = useState<RoomFileItem | null>(null);
+  const [previewData, setPreviewData] = useState<FilePreviewResponse | null>(
+    null,
+  );
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
 
   const redirectToSearchUnlock = useCallback(
@@ -129,6 +143,20 @@ export function RoomPage({
     }
     void loadRoom(false);
   }, [isLeaving, loadRoom]);
+
+  // Poll briefly ONLY while one or more files are in SCANNING state (stops immediately once settled)
+  const scanningActive = Boolean(room && hasScanningFiles(room.files));
+  useEffect(() => {
+    if (isLeaving || !scanningActive) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadRoom(true);
+      }
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [isLeaving, scanningActive, loadRoom]);
 
   const handleCopyRoomName = async () => {
     if (!room) {
@@ -261,6 +289,34 @@ export function RoomPage({
         return next;
       });
     }
+  };
+
+  const handleOpenPreview = async (file: RoomFileItem) => {
+    if (!room) {
+      return;
+    }
+    setPreviewTarget(file);
+    setPreviewData(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const guestToken = getFolderToken(room.name);
+      const data = await getFilePreview(room.name, file.id, guestToken);
+      setPreviewData(data);
+      setActivityRefreshKey((prev) => prev + 1);
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : 'Failed to load file preview.',
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleClosePreview = () => {
+    setPreviewTarget(null);
+    setPreviewData(null);
+    setPreviewError(null);
   };
 
   const handleDownload = async (file: RoomFileItem) => {
@@ -534,20 +590,75 @@ export function RoomPage({
                     </form>
                   ) : (
                     <>
-                      <div className="file-meta">
-                        <span className="file-name">{file.originalName}</span>
-                        {file.description && (
-                          <span className="file-description">
-                            {file.description}
-                          </span>
+                      <div className="file-card-main">
+                        {file.scanStatus === 'VERIFIED' && file.thumbnailUrl && (
+                          <button
+                            type="button"
+                            className="file-thumb-btn"
+                            onClick={() => void handleOpenPreview(file)}
+                            aria-label={`Preview ${file.originalName}`}
+                          >
+                            <img
+                              src={file.thumbnailUrl}
+                              alt={file.originalName}
+                              className="file-thumb-img"
+                              loading="lazy"
+                            />
+                          </button>
                         )}
-                        <span className="file-submeta">
-                          {formatBytes(file.sizeBytes)} · {file.mimeType} ·
-                          Uploaded by {file.uploadedBy.displayName} (
-                          {formatTimestamp(file.createdAt)})
-                        </span>
+                        <div className="file-meta">
+                          <div className="file-title-row">
+                            <span className="file-name">{file.originalName}</span>
+                            <span
+                              className={`scan-badge scan-${file.scanStatus.toLowerCase()}`}
+                            >
+                              {file.scanStatus === 'SCANNING'
+                                ? 'Scanning...'
+                                : file.scanStatus === 'VERIFIED'
+                                  ? 'Verified'
+                                  : 'Quarantined'}
+                            </span>
+                          </div>
+                          {file.scanStatus === 'QUARANTINED' && file.scanReason && (
+                            <span className="file-quarantine-reason">
+                              Blocked: {file.scanReason}
+                            </span>
+                          )}
+                          {file.description && (
+                            <span className="file-description">
+                              {file.description}
+                            </span>
+                          )}
+                          <span className="file-submeta">
+                            {formatBytes(file.sizeBytes)} · {file.mimeType} ·
+                            Uploaded by {file.uploadedBy.displayName} (
+                            {formatTimestamp(file.createdAt)})
+                          </span>
+                          {file.sha256 && (
+                            <span
+                              className="file-sha-meta"
+                              title={`SHA-256: ${file.sha256}`}
+                            >
+                              SHA-256: <code>{formatShortSha256(file.sha256)}</code>
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <div className="file-item-actions">
+                        {file.scanStatus === 'VERIFIED' &&
+                          getSafePreviewCategory(
+                            file.mimeType,
+                            file.originalName,
+                            file.previewSnippet !== null,
+                          ) !== 'none' && (
+                            <button
+                              type="button"
+                              className="btn-secondary btn-compact"
+                              onClick={() => void handleOpenPreview(file)}
+                            >
+                              Preview
+                            </button>
+                          )}
                         {canEditFiles && (
                           <>
                             <button
@@ -572,7 +683,17 @@ export function RoomPage({
                         <button
                           type="button"
                           className="btn-secondary btn-download"
-                          disabled={downloadingFileIds.has(file.id)}
+                          disabled={
+                            file.scanStatus !== 'VERIFIED' ||
+                            downloadingFileIds.has(file.id)
+                          }
+                          title={
+                            file.scanStatus === 'SCANNING'
+                              ? 'Available once security scan finishes'
+                              : file.scanStatus === 'QUARANTINED'
+                                ? 'Quarantined files cannot be downloaded'
+                                : undefined
+                          }
                           onClick={() => void handleDownload(file)}
                         >
                           {downloadingFileIds.has(file.id)
@@ -639,6 +760,18 @@ export function RoomPage({
           </button>
         )}
       </div>
+
+      {previewTarget && (
+        <FilePreviewModal
+          file={previewTarget}
+          preview={previewData}
+          loading={previewLoading}
+          error={previewError}
+          downloading={downloadingFileIds.has(previewTarget.id)}
+          onDownload={() => void handleDownload(previewTarget)}
+          onClose={handleClosePreview}
+        />
+      )}
     </section>
   );
 }

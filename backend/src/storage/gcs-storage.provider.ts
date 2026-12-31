@@ -1,6 +1,9 @@
 import { Bucket, Storage } from '@google-cloud/storage';
+import { SAFE_INLINE_PREVIEW_MIME_TYPES } from '../common/constants';
 import { buildAttachmentContentDisposition } from '../common/filename.sanitizer';
 import { StorageProvider } from './storage.interface';
+
+const SAFE_PREVIEW_SET = new Set<string>(SAFE_INLINE_PREVIEW_MIME_TYPES);
 
 export class GcsStorageProvider implements StorageProvider {
   private readonly bucket: Bucket;
@@ -16,6 +19,11 @@ export class GcsStorageProvider implements StorageProvider {
     });
   }
 
+  async readObject(key: string): Promise<Buffer> {
+    const [contents] = await this.bucket.file(key).download();
+    return contents;
+  }
+
   async getDownloadUrl(
     key: string,
     originalName: string,
@@ -26,6 +34,25 @@ export class GcsStorageProvider implements StorageProvider {
       action: 'read',
       expires: Date.now() + expiresInSeconds * 1000,
       responseDisposition: buildAttachmentContentDisposition(originalName),
+    });
+    return url;
+  }
+
+  async getPreviewUrl(
+    key: string,
+    contentType: string,
+    expiresInSeconds: number,
+  ): Promise<string> {
+    const normalizedType = contentType.split(';')[0]?.trim().toLowerCase() || '';
+    if (!SAFE_PREVIEW_SET.has(normalizedType)) {
+      throw new Error(`Unsafe inline preview MIME type: ${contentType}`);
+    }
+    const [url] = await this.bucket.file(key).getSignedUrl({
+      version: 'v4',
+      action: 'read',
+      expires: Date.now() + expiresInSeconds * 1000,
+      responseDisposition: 'inline',
+      responseType: normalizedType,
     });
     return url;
   }

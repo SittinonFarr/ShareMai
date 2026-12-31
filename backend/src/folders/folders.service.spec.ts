@@ -21,6 +21,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StorageProvider } from '../storage/storage.interface';
 import { UsersService } from '../users/users.service';
@@ -75,6 +76,9 @@ describe('FoldersService', () => {
     createNotification: jest.Mock;
     createManyNotifications: jest.Mock;
   };
+  let fileInspectionDispatcher: {
+    dispatchFileUploaded: jest.Mock;
+  };
   let dataSource: {
     transaction: jest.Mock;
     query: jest.Mock;
@@ -84,7 +88,9 @@ describe('FoldersService', () => {
   beforeEach(() => {
     storageProvider = {
       upload: jest.fn().mockResolvedValue(undefined),
+      readObject: jest.fn(),
       getDownloadUrl: jest.fn(),
+      getPreviewUrl: jest.fn().mockResolvedValue('http://localhost:3000/api/files/local-preview?token=thumb'),
       deleteObjects: jest.fn().mockResolvedValue(undefined),
     };
     folderRepo = {
@@ -124,6 +130,9 @@ describe('FoldersService', () => {
       createNotification: jest.fn().mockResolvedValue({}),
       createManyNotifications: jest.fn().mockResolvedValue(undefined),
     };
+    fileInspectionDispatcher = {
+      dispatchFileUploaded: jest.fn().mockResolvedValue(undefined),
+    };
     dataSource = {
       query: jest.fn().mockResolvedValue([]),
       transaction: jest.fn(
@@ -158,6 +167,7 @@ describe('FoldersService', () => {
       activitiesService as unknown as ActivitiesService,
       notificationsService as unknown as NotificationsService,
       configService,
+      fileInspectionDispatcher as unknown as FileInspectionDispatcher,
     );
   });
 

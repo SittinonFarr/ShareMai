@@ -18,6 +18,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import { SkipThrottle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { createReadStream } from 'node:fs';
@@ -26,6 +27,7 @@ import {
   MAX_FILES_PER_UPLOAD,
   MAX_FILE_SIZE_BYTES,
 } from '../common/constants';
+import { InternalSecretGuard } from '../common/guards/internal-secret.guard';
 import {
   RequestWithRoomAccess,
   RequireRoomRoles,
@@ -35,10 +37,16 @@ import { UserJwtGuard } from '../common/guards/user-jwt.guard';
 import { extractClientIp } from '../common/request-ip.util';
 import { isPermanentDeleteFlag } from '../common/room-file.util';
 import { RoomFileItem } from '../folders/folders.service';
+import {
+  ApplyScanResultOutcome,
+  FileScanProcessorService,
+} from '../messaging/file-scan-processor.service';
+import { ScanResultDto } from './dto/scan-result.dto';
 import { UpdateFileDto } from './dto/update-file.dto';
 import {
   DeleteFileResult,
   DownloadUrlResult,
+  FilePreviewResult,
   FilesService,
   RestoreFileResult,
   UploadRoomFilesResult,
@@ -46,7 +54,10 @@ import {
 
 @Controller()
 export class FilesController {
-  constructor(private readonly filesService: FilesService) {}
+  constructor(
+    private readonly filesService: FilesService,
+    private readonly fileScanProcessor: FileScanProcessorService,
+  ) {}
 
   @Post('folders/:name/files')
   @HttpCode(201)
@@ -154,6 +165,24 @@ export class FilesController {
     );
   }
 
+  @Get('folders/:name/files/:fileId/preview')
+  @UseGuards(UserJwtGuard, RoomAccessGuard)
+  async getFilePreview(
+    @Param(
+      'fileId',
+      new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
+    )
+    fileId: string,
+    @Req() req: RequestWithRoomAccess,
+  ): Promise<FilePreviewResult> {
+    return this.filesService.getFilePreview(
+      toTrackableFolderRef(req.roomAccess!.folder),
+      req.user!,
+      fileId,
+      extractClientIp(req),
+    );
+  }
+
   @Get('files/local-download')
   async localDownload(
     @Query('token') token: string | undefined,
@@ -166,5 +195,34 @@ export class FilesController {
     res.setHeader('Content-Length', String(file.sizeBytes));
     res.setHeader('Cache-Control', 'no-store');
     return new StreamableFile(createReadStream(file.filePath));
+  }
+
+  @Get('files/local-preview')
+  async localPreview(
+    @Query('token') token: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.filesService.resolveLocalPreview(token);
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Length', String(file.sizeBytes));
+    res.setHeader('Cache-Control', 'no-store');
+    return new StreamableFile(createReadStream(file.filePath));
+  }
+
+  @Post('internal/files/:fileId/scan-result')
+  @HttpCode(200)
+  @SkipThrottle()
+  @UseGuards(InternalSecretGuard)
+  async reportScanResult(
+    @Param(
+      'fileId',
+      new ParseUUIDPipe({ errorHttpStatusCode: HttpStatus.NOT_FOUND }),
+    )
+    fileId: string,
+    @Body() dto: ScanResultDto,
+  ): Promise<ApplyScanResultOutcome> {
+    return this.fileScanProcessor.applyScanResult(fileId, dto);
   }
 }

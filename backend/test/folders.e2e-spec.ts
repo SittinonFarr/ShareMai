@@ -14,6 +14,7 @@ import {
 } from '../src/common/constants';
 import { FileEntity } from '../src/database/entities/file.entity';
 import { FolderEntity } from '../src/database/entities/folder.entity';
+import { FileInspectionDispatcher } from '../src/messaging/file-inspection.dispatcher';
 import { signInDevUser } from './e2e-auth.helper';
 
 async function listFilesRecursively(dir: string): Promise<string[]> {
@@ -93,7 +94,11 @@ describe('Permanent workspace creation & FinOps quotas (e2e)', () => {
   }, 15_000);
 
   afterEach(async () => {
+    if (app) {
+      await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
+    }
     if (dataSource?.isInitialized) {
+      await dataSource.query('DELETE FROM "notifications"');
       await dataSource.query('DELETE FROM "folders"');
       await dataSource.query('DELETE FROM "users"');
     }

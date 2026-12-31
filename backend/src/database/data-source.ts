@@ -13,6 +13,7 @@ import { CreateUsersAndClearLegacyData1700000001000 } from './migrations/1700000
 import { UpgradeWorkspacesAndFolderMembers1700000002000 } from './migrations/1700000002000-UpgradeWorkspacesAndFolderMembers';
 import { AddActivityTrackingAndNotifications1700000003000 } from './migrations/1700000003000-AddActivityTrackingAndNotifications';
 import { AddSoftDeleteTrashColumns1700000004000 } from './migrations/1700000004000-AddSoftDeleteTrashColumns';
+import { AddFileInspectionFields1700000005000 } from './migrations/1700000005000-AddFileInspectionFields';
 
 const env = validateDatabaseEnv(process.env);
 const typeOrmOptions = buildTypeOrmOptions(env) as DataSourceOptions;
@@ -33,5 +34,6 @@ export const AppDataSource = new DataSource({
     UpgradeWorkspacesAndFolderMembers1700000002000,
     AddActivityTrackingAndNotifications1700000003000,
     AddSoftDeleteTrashColumns1700000004000,
+    AddFileInspectionFields1700000005000,
   ],
 });

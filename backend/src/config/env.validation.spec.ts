@@ -130,19 +130,34 @@ describe('validateEnv', () => {
     expect(testConfig.GOOGLE_CLIENT_ID).toBe('');
   });
 
-  it('requires GOOGLE_CLIENT_ID when NODE_ENV=production', () => {
+  it('requires GOOGLE_CLIENT_ID and INTERNAL_CALLBACK_SECRET when NODE_ENV=production', () => {
     expect(() =>
-      validateEnv({ ...baseLocalEnv, NODE_ENV: 'production' }),
+      validateEnv({
+        ...baseLocalEnv,
+        NODE_ENV: 'production',
+        INTERNAL_CALLBACK_SECRET: 'internal-secret-123',
+      }),
     ).toThrow(/GOOGLE_CLIENT_ID/);
+
+    expect(() =>
+      validateEnv({
+        ...baseLocalEnv,
+        NODE_ENV: 'production',
+        GOOGLE_CLIENT_ID: '123456-abc.apps.googleusercontent.com',
+      }),
+    ).toThrow(/INTERNAL_CALLBACK_SECRET/);
 
     const prodConfig = validateEnv({
       ...baseLocalEnv,
       NODE_ENV: 'production',
       GOOGLE_CLIENT_ID: '123456-abc.apps.googleusercontent.com',
+      INTERNAL_CALLBACK_SECRET: 'internal-secret-123',
     });
     expect(prodConfig.GOOGLE_CLIENT_ID).toBe(
       '123456-abc.apps.googleusercontent.com',
     );
+    expect(prodConfig.INTERNAL_CALLBACK_SECRET).toBe('internal-secret-123');
+    expect(prodConfig.INSPECTOR_MODE).toBe('local');
   });
 });
 

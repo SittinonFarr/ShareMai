@@ -7,6 +7,7 @@ import { FileEntity } from '../database/entities/file.entity';
 import { FolderMemberEntity } from '../database/entities/folder-member.entity';
 import { FolderEntity } from '../database/entities/folder.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { MessagingModule } from '../messaging/messaging.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { StorageModule } from '../storage/storage.module';
 import { UsersModule } from '../users/users.module';
@@ -26,6 +27,7 @@ import { FoldersService } from './folders.service';
     UsersModule,
     ActivitiesModule,
     NotificationsModule,
+    MessagingModule,
   ],
   controllers: [FoldersController],
   providers: [FoldersService, RoomAccessGuard],

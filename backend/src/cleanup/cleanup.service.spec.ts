@@ -54,7 +54,9 @@ describe('CleanupService (Trash & Quarantine Sweeper)', () => {
     };
     storageProvider = {
       upload: jest.fn(),
+      readObject: jest.fn(),
       getDownloadUrl: jest.fn(),
+      getPreviewUrl: jest.fn(),
       deleteObjects: jest.fn().mockResolvedValue(undefined),
     };
   });

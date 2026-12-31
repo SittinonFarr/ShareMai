@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../src/app.setup';
+import { FileInspectionDispatcher } from '../src/messaging/file-inspection.dispatcher';
 import { signInDevUser } from './e2e-auth.helper';
 
 async function clearDirectory(dir: string): Promise<void> {
@@ -84,6 +85,9 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
   }, 15_000);
 
   afterEach(async () => {
+    if (app) {
+      await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
+    }
     if (dataSource?.isInitialized) {
       await dataSource.query('DELETE FROM "notifications"');
       await dataSource.query('DELETE FROM "folder_activities"');
@@ -106,6 +110,7 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
       .attach('files', Buffer.from('hello'), 'hello.txt');
     expect(createRes.status).toBe(201);
     expect(createRes.body.trackActivity).toBe(false);
+    await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
 
     // Trigger room view, wrong password, guest unlock, file download
     const detailsRes = await request(app.getHttpServer())
@@ -217,6 +222,7 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
         .set('Authorization', `Bearer ${bobToken}`)
         .attach('files', Buffer.from('quarterly notes'), 'notes.txt');
       expect(uploadRes.status).toBe(201);
+      await app.get(FileInspectionDispatcher).waitForPendingLocalInspections();
       const fileId = uploadRes.body.files[0].id as string;
 
       const renameRes = await request(app.getHttpServer())
@@ -320,7 +326,14 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
       ).toBe(true);
 
       // 9. Mark single notification read (and verify cross-user isolation) + mark all read
-      const firstBobNotifId = bobInbox2.body.items[0].id as string;
+      const bobInboxBeforeMark = await request(app.getHttpServer())
+        .get('/api/notifications')
+        .set('Authorization', `Bearer ${bobToken}`);
+      expect(bobInboxBeforeMark.status).toBe(200);
+      const bobUnreadBefore = bobInboxBeforeMark.body.unreadCount as number;
+      expect(bobUnreadBefore).toBeGreaterThanOrEqual(2);
+
+      const firstBobNotifId = bobInboxBeforeMark.body.items[0].id as string;
       const crossUserMark = await request(app.getHttpServer())
         .patch(`/api/notifications/${firstBobNotifId}/read`)
         .set('Authorization', `Bearer ${charlieToken}`);
@@ -331,7 +344,7 @@ describe('Privacy-by-Design Activity Tracking & In-App Inbox (e2e)', () => {
         .set('Authorization', `Bearer ${bobToken}`);
       expect(markOne.status).toBe(200);
       expect(markOne.body.notification.isRead).toBe(true);
-      expect(markOne.body.unreadCount).toBe(1);
+      expect(markOne.body.unreadCount).toBe(bobUnreadBefore - 1);
 
       const markAll = await request(app.getHttpServer())
         .patch('/api/notifications/read-all')

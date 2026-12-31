@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   PayloadTooLargeException,
@@ -21,6 +22,7 @@ import {
 import { EnvConfig } from '../config/env.validation';
 import { FileEntity } from '../database/entities/file.entity';
 import { UserEntity } from '../database/entities/user.entity';
+import { FileInspectionDispatcher } from '../messaging/file-inspection.dispatcher';
 import { StorageProvider } from '../storage/storage.interface';
 import { FilesService } from './files.service';
 
@@ -58,6 +60,9 @@ describe('FilesService', () => {
   let activitiesService: {
     recordActivity: jest.Mock;
   };
+  let fileInspectionDispatcher: {
+    dispatchFileUploaded: jest.Mock;
+  };
 
   function makeService(driver: 'local' | 'gcs' = 'local'): FilesService {
     const configService = {
@@ -77,6 +82,7 @@ describe('FilesService', () => {
       jwtService,
       configService,
       activitiesService as unknown as ActivitiesService,
+      fileInspectionDispatcher as unknown as FileInspectionDispatcher,
     );
   }
 
@@ -100,7 +106,9 @@ describe('FilesService', () => {
     storageDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sharemai-files-'));
     storageProvider = {
       upload: jest.fn().mockResolvedValue(undefined),
+      readObject: jest.fn(),
       getDownloadUrl: jest.fn(),
+      getPreviewUrl: jest.fn(),
       deleteObjects: jest.fn().mockResolvedValue(undefined),
     };
     fileRepo = {
@@ -122,6 +130,9 @@ describe('FilesService', () => {
     };
     activitiesService = {
       recordActivity: jest.fn().mockResolvedValue(null),
+    };
+    fileInspectionDispatcher = {
+      dispatchFileUploaded: jest.fn().mockResolvedValue(undefined),
     };
   });
 
@@ -305,6 +316,7 @@ describe('FilesService', () => {
         originalName: 'report.pdf',
         storageKey: 'rooms/f1/report.pdf',
         sizeBytes: 2048,
+        scanStatus: 'VERIFIED',
       });
       storageProvider.getDownloadUrl.mockResolvedValueOnce(
         'http://localhost:3000/api/files/local-download?token=abc',
@@ -401,6 +413,48 @@ describe('FilesService', () => {
         'storage:rooms/f1/notes.txt,previews/f1/file-1.webp',
         'db:file',
       ]);
+    });
+
+    it('enforces VERIFIED-only downloads and previews (409 while SCANNING, 403 when QUARANTINED)', async () => {
+      const service = makeService('local');
+      const trackedRoom = {
+        id: 'f1',
+        name: 'audited_room',
+        ownerId: 'u-owner',
+        ownerEmail: 'alice@sharemai.local',
+        trackActivity: true,
+      };
+
+      fileRepo.findOne.mockResolvedValue({
+        id: 'file-scan',
+        folderId: 'f1',
+        originalName: 'pending.pdf',
+        storageKey: 'rooms/f1/pending.pdf',
+        mimeType: 'application/pdf',
+        scanStatus: 'SCANNING',
+      });
+      await expect(
+        service.createDownloadUrl(trackedRoom, actor, 'file-scan'),
+      ).rejects.toThrow(ConflictException);
+      await expect(
+        service.getFilePreview(trackedRoom, actor, 'file-scan'),
+      ).rejects.toThrow(ConflictException);
+
+      fileRepo.findOne.mockResolvedValue({
+        id: 'file-bad',
+        folderId: 'f1',
+        originalName: 'fake.png',
+        storageKey: '',
+        mimeType: 'image/png',
+        scanStatus: 'QUARANTINED',
+        scanReason: 'Blocked active HTML',
+      });
+      await expect(
+        service.createDownloadUrl(trackedRoom, actor, 'file-bad'),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.getFilePreview(trackedRoom, actor, 'file-bad'),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
