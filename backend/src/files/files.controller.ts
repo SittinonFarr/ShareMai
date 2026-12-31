@@ -208,6 +208,14 @@ export class FilesController {
     res.setHeader('Content-Type', file.contentType);
     res.setHeader('Content-Length', String(file.sizeBytes));
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.removeHeader('X-Frame-Options');
+    if (file.frontendOrigin) {
+      res.setHeader(
+        'Content-Security-Policy',
+        `frame-ancestors 'self' ${file.frontendOrigin}`,
+      );
+    }
     return new StreamableFile(createReadStream(file.filePath));
   }
 

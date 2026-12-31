@@ -78,6 +78,7 @@ export interface LocalPreviewFile {
   filePath: string;
   contentType: string;
   sizeBytes: number;
+  frontendOrigin: string;
 }
 
 export type FilePreviewResult =
@@ -739,10 +740,14 @@ export class FilesService {
     const { filePath, sizeBytes } = await this.resolveVerifiedLocalFile(
       payload.storageKey,
     );
+    const frontendOrigin = (
+      this.configService.get('FRONTEND_ORIGIN', { infer: true }) || ''
+    ).replace(/\/+$/, '');
     return {
       filePath,
       contentType: payload.contentType,
       sizeBytes,
+      frontendOrigin,
     };
   }
 

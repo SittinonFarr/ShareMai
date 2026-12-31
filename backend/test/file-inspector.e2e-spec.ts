@@ -176,6 +176,13 @@ describe('Async File Inspector, Quarantine, Callback & Safe Preview (e2e)', () =
     expect(localPreviewRes.headers['content-type']).toContain('image/png');
     expect(localPreviewRes.headers['x-content-type-options']).toBe('nosniff');
     expect(localPreviewRes.headers['content-disposition']).toBe('inline');
+    expect(localPreviewRes.headers['cross-origin-resource-policy']).toBe(
+      'cross-origin',
+    );
+    expect(localPreviewRes.headers['x-frame-options']).toBeUndefined();
+    expect(localPreviewRes.headers['content-security-policy']).toContain(
+      "frame-ancestors 'self' http://localhost:5173",
+    );
 
     // Preview PDF -> returns pdf signedPreviewUrl
     const pdfPreview = await request(app.getHttpServer())
