@@ -198,16 +198,52 @@ export function extractUtf8Snippet(
   return raw.slice(0, end);
 }
 
+type SafeImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+const IMAGE_EXT_TO_MIME: Record<string, SafeImageMime> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
 function resolveExpectedImageMime(
   declaredMime: string,
   ext: string,
-): 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif' | null {
-  if (declaredMime === 'image/png' || ext === '.png') return 'image/png';
-  if (declaredMime === 'image/jpeg' || ext === '.jpg' || ext === '.jpeg') {
-    return 'image/jpeg';
+): { expected: SafeImageMime | null; mismatchReason: string | null } {
+  const mimeFromDeclared = SAFE_IMAGE_MIME_TYPES.has(declaredMime)
+    ? (declaredMime as SafeImageMime)
+    : null;
+  const mimeFromExt = IMAGE_EXT_TO_MIME[ext] ?? null;
+
+  if (mimeFromDeclared && mimeFromExt && mimeFromDeclared !== mimeFromExt) {
+    return {
+      expected: null,
+      mismatchReason: `Declared MIME type (${mimeFromDeclared}) conflicts with file extension (${ext})`,
+    };
   }
-  if (declaredMime === 'image/webp' || ext === '.webp') return 'image/webp';
-  if (declaredMime === 'image/gif' || ext === '.gif') return 'image/gif';
+
+  return {
+    expected: mimeFromDeclared ?? mimeFromExt,
+    mismatchReason: null,
+  };
+}
+
+function detectHtmlOrSvgDocumentProlog(buffer: Buffer): string | null {
+  const head = buffer
+    .subarray(0, Math.min(buffer.length, 512))
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase();
+  if (
+    head.startsWith('<!doctype html') ||
+    head.startsWith('<html') ||
+    head.startsWith('<svg')
+  ) {
+    return 'Blocked active HTML or SVG document disguised as plain text';
+  }
   return null;
 }
 
@@ -245,8 +281,12 @@ export async function inspectFileBuffer(
     return quarantine(execSignatureError);
   }
 
-  // Check active HTML/SVG/script spoofing before format-specific checks
-  const expectedImageMime = resolveExpectedImageMime(declaredMime, ext);
+  const { expected: expectedImageMime, mismatchReason } =
+    resolveExpectedImageMime(declaredMime, ext);
+  if (mismatchReason) {
+    return quarantine(mismatchReason);
+  }
+
   const isDeclaredPdf = declaredMime === 'application/pdf' || ext === '.pdf';
   const isDeclaredZip =
     declaredMime === 'application/zip' ||
@@ -258,9 +298,19 @@ export async function inspectFileBuffer(
     TEXT_PREVIEW_EXTENSIONS.has(ext) ||
     TEXT_PREVIEW_MIME_TYPES.has(declaredMime);
 
-  const markupError = detectActiveWebMarkup(buffer);
-  if (markupError) {
-    return quarantine(markupError);
+  // Non-text files (images, PDFs, binaries) must never carry active web markup;
+  // explicit plain-text/code files may mention <script> in docs (rendered escaped in <pre>),
+  // but full HTML/SVG documents disguised as .txt are still quarantined.
+  if (isTextPreviewable && !expectedImageMime && !isDeclaredPdf && !isDeclaredZip) {
+    const prologError = detectHtmlOrSvgDocumentProlog(buffer);
+    if (prologError) {
+      return quarantine(prologError);
+    }
+  } else {
+    const markupError = detectActiveWebMarkup(buffer);
+    if (markupError) {
+      return quarantine(markupError);
+    }
   }
 
   if (expectedImageMime) {
@@ -299,10 +349,6 @@ export async function inspectFileBuffer(
     } catch {
       return quarantine('Invalid or corrupted image payload');
     }
-  }
-
-  if (SAFE_IMAGE_MIME_TYPES.has(declaredMime)) {
-    return quarantine(`Unsupported or mismatched image type: ${declaredMime}`);
   }
 
   if (isDeclaredPdf) {

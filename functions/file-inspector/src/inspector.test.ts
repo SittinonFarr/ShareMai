@@ -144,4 +144,37 @@ describe('file-inspector Magic-Byte, SHA-256 & Preview Engine', () => {
     });
     assert.equal(textHtmlSpoof.scanStatus, 'QUARANTINED');
   });
+
+  it('quarantines MIME-vs-extension image conflicts and allows Markdown prose mentioning <script>', async () => {
+    const pngBuffer = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 4,
+        background: { r: 20, g: 120, b: 200, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const conflict = await inspectFileBuffer({
+      buffer: pngBuffer,
+      originalName: 'photo.png',
+      declaredMimeType: 'image/jpeg',
+      folderId: 'folder-1',
+      fileId: 'file-conflict',
+    });
+    assert.equal(conflict.scanStatus, 'QUARANTINED');
+    assert.match(conflict.scanReason ?? '', /conflicts with file extension/i);
+
+    const mdDoc = await inspectFileBuffer({
+      buffer: Buffer.from('# Guide\nEscape <script> in safe previews.\n', 'utf8'),
+      originalName: 'guide.md',
+      declaredMimeType: 'text/markdown',
+      folderId: 'folder-1',
+      fileId: 'file-md',
+    });
+    assert.equal(mdDoc.scanStatus, 'VERIFIED');
+    assert.match(mdDoc.previewSnippet ?? '', /<script>/);
+  });
 });

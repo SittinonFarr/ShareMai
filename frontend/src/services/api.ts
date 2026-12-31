@@ -232,7 +232,7 @@ export type FilePreviewResponse =
       originalName: string;
       mimeType: string;
       sha256: string | null;
-      previewUrl: string;
+      signedPreviewUrl: string;
       thumbnailUrl: string | null;
       expiresInSeconds: number;
     }
@@ -241,7 +241,7 @@ export type FilePreviewResponse =
       originalName: string;
       mimeType: string;
       sha256: string | null;
-      previewUrl: string;
+      signedPreviewUrl: string;
       expiresInSeconds: number;
     }
   | {

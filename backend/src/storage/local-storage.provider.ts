@@ -4,13 +4,11 @@ import * as path from 'node:path';
 import {
   LOCAL_DOWNLOAD_TOKEN_PURPOSE,
   LOCAL_PREVIEW_TOKEN_PURPOSE,
-  SAFE_INLINE_PREVIEW_MIME_TYPES,
 } from '../common/constants';
 import { sanitizeOriginalName } from '../common/filename.sanitizer';
 import { resolveSafeLocalPath } from './local-path.util';
+import { normalizeSafePreviewMimeType } from './preview-mime.util';
 import { StorageProvider } from './storage.interface';
-
-const SAFE_PREVIEW_SET = new Set<string>(SAFE_INLINE_PREVIEW_MIME_TYPES);
 
 export class LocalStorageProvider implements StorageProvider {
   private readonly rootDir: string;
@@ -62,10 +60,7 @@ export class LocalStorageProvider implements StorageProvider {
     contentType: string,
     expiresInSeconds: number,
   ): Promise<string> {
-    const normalizedType = contentType.split(';')[0]?.trim().toLowerCase() || '';
-    if (!SAFE_PREVIEW_SET.has(normalizedType)) {
-      throw new Error(`Unsafe inline preview MIME type: ${contentType}`);
-    }
+    const normalizedType = normalizeSafePreviewMimeType(contentType);
     this.resolveSafePath(key);
     const token = this.jwtService.sign(
       {

@@ -86,7 +86,7 @@ export type FilePreviewResult =
       originalName: string;
       mimeType: string;
       sha256: string | null;
-      previewUrl: string;
+      signedPreviewUrl: string;
       thumbnailUrl: string | null;
       expiresInSeconds: number;
     }
@@ -95,7 +95,7 @@ export type FilePreviewResult =
       originalName: string;
       mimeType: string;
       sha256: string | null;
-      previewUrl: string;
+      signedPreviewUrl: string;
       expiresInSeconds: number;
     }
   | {
@@ -634,16 +634,18 @@ export class FilesService {
 
     const mime = normalizeMime(file.mimeType);
     const ext = path.extname(file.originalName.trim()).toLowerCase();
+    const resolvedImageMime = resolveSafeImagePreviewMime(mime, ext);
+    const isPdfPreview = mime === 'application/pdf' || ext === '.pdf';
     let result: FilePreviewResult;
 
-    if (SAFE_IMAGE_SET.has(mime)) {
+    if (resolvedImageMime) {
       if (!file.storageKey) {
         throw new NotFoundException('File content is no longer available');
       }
-      const [previewUrl, thumbnailUrl] = await Promise.all([
+      const [signedPreviewUrl, thumbnailUrl] = await Promise.all([
         this.storageProvider.getPreviewUrl(
           file.storageKey,
-          mime,
+          resolvedImageMime,
           PREVIEW_URL_EXPIRES_IN_SECONDS,
         ),
         file.previewKey
@@ -657,17 +659,17 @@ export class FilesService {
       result = {
         previewType: 'image',
         originalName: file.originalName,
-        mimeType: mime,
+        mimeType: resolvedImageMime,
         sha256: file.sha256 ?? null,
-        previewUrl,
+        signedPreviewUrl,
         thumbnailUrl,
         expiresInSeconds: PREVIEW_URL_EXPIRES_IN_SECONDS,
       };
-    } else if (mime === 'application/pdf') {
+    } else if (isPdfPreview) {
       if (!file.storageKey) {
         throw new NotFoundException('File content is no longer available');
       }
-      const previewUrl = await this.storageProvider.getPreviewUrl(
+      const signedPreviewUrl = await this.storageProvider.getPreviewUrl(
         file.storageKey,
         'application/pdf',
         PREVIEW_URL_EXPIRES_IN_SECONDS,
@@ -675,9 +677,9 @@ export class FilesService {
       result = {
         previewType: 'pdf',
         originalName: file.originalName,
-        mimeType: mime,
+        mimeType: 'application/pdf',
         sha256: file.sha256 ?? null,
-        previewUrl,
+        signedPreviewUrl,
         expiresInSeconds: PREVIEW_URL_EXPIRES_IN_SECONDS,
       };
     } else if (
@@ -719,21 +721,10 @@ export class FilesService {
   async resolveLocalPreview(
     token: string | undefined,
   ): Promise<LocalPreviewFile> {
-    const driver = this.configService.get('STORAGE_DRIVER', { infer: true });
-    if (driver !== 'local') {
-      throw new NotFoundException('Local preview endpoint is not enabled');
-    }
-
-    if (typeof token !== 'string' || !token.trim()) {
-      throw new UnauthorizedException('Missing preview token');
-    }
-
-    let payload: LocalPreviewTokenPayload;
-    try {
-      payload = this.jwtService.verify<LocalPreviewTokenPayload>(token.trim());
-    } catch {
-      throw new UnauthorizedException('Invalid or expired preview token');
-    }
+    const payload = this.verifyLocalFileToken<LocalPreviewTokenPayload>(
+      token,
+      'preview',
+    );
 
     if (
       payload.purpose !== LOCAL_PREVIEW_TOKEN_PURPOSE ||
@@ -758,21 +749,10 @@ export class FilesService {
   async resolveLocalDownload(
     token: string | undefined,
   ): Promise<LocalDownloadFile> {
-    const driver = this.configService.get('STORAGE_DRIVER', { infer: true });
-    if (driver !== 'local') {
-      throw new NotFoundException('Local download endpoint is not enabled');
-    }
-
-    if (typeof token !== 'string' || !token.trim()) {
-      throw new UnauthorizedException('Missing download token');
-    }
-
-    let payload: LocalDownloadTokenPayload;
-    try {
-      payload = this.jwtService.verify<LocalDownloadTokenPayload>(token.trim());
-    } catch {
-      throw new UnauthorizedException('Invalid or expired download token');
-    }
+    const payload = this.verifyLocalFileToken<LocalDownloadTokenPayload>(
+      token,
+      'download',
+    );
 
     if (
       payload.purpose !== LOCAL_DOWNLOAD_TOKEN_PURPOSE ||
@@ -795,6 +775,26 @@ export class FilesService {
       ),
       sizeBytes,
     };
+  }
+
+  private verifyLocalFileToken<T extends object>(
+    token: string | undefined,
+    kind: 'download' | 'preview',
+  ): T {
+    const driver = this.configService.get('STORAGE_DRIVER', { infer: true });
+    if (driver !== 'local') {
+      throw new NotFoundException(`Local ${kind} endpoint is not enabled`);
+    }
+
+    if (typeof token !== 'string' || !token.trim()) {
+      throw new UnauthorizedException(`Missing ${kind} token`);
+    }
+
+    try {
+      return this.jwtService.verify<T>(token.trim());
+    } catch {
+      throw new UnauthorizedException(`Invalid or expired ${kind} token`);
+    }
   }
 
   private async resolveVerifiedLocalFile(
@@ -859,4 +859,22 @@ export class FilesService {
       usedStorageBytes: Number(rows[0]?.used_storage_bytes ?? 0),
     };
   }
+}
+
+const IMAGE_PREVIEW_EXT_TO_MIME: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+};
+
+function resolveSafeImagePreviewMime(
+  normalizedMime: string,
+  ext: string,
+): string | null {
+  if (SAFE_IMAGE_SET.has(normalizedMime)) {
+    return normalizedMime;
+  }
+  return IMAGE_PREVIEW_EXT_TO_MIME[ext] ?? null;
 }

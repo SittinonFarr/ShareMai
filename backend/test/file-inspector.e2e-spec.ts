@@ -162,14 +162,14 @@ describe('Async File Inspector, Quarantine, Callback & Safe Preview (e2e)', () =
     expect(txtFile.scanStatus).toBe('VERIFIED');
     expect(txtFile.previewSnippet).toBe('Hello ShareMai safe text preview!');
 
-    // Preview Image -> returns signed inline previewUrl & thumbnailUrl; local-preview serves image/png inline + nosniff
+    // Preview Image -> returns signed inline signedPreviewUrl & thumbnailUrl; local-preview serves image/png inline + nosniff
     const imgPreview = await request(app.getHttpServer())
       .get(`/api/folders/preview_room/files/${pngFile.id}/preview`)
       .set('Authorization', `Bearer ${aliceToken}`)
       .expect(200);
     expect(imgPreview.body.previewType).toBe('image');
 
-    const parsedPreviewUrl = new URL(imgPreview.body.previewUrl as string);
+    const parsedPreviewUrl = new URL(imgPreview.body.signedPreviewUrl as string);
     const localPreviewRes = await request(app.getHttpServer())
       .get(`${parsedPreviewUrl.pathname}${parsedPreviewUrl.search}`)
       .expect(200);
@@ -177,12 +177,13 @@ describe('Async File Inspector, Quarantine, Callback & Safe Preview (e2e)', () =
     expect(localPreviewRes.headers['x-content-type-options']).toBe('nosniff');
     expect(localPreviewRes.headers['content-disposition']).toBe('inline');
 
-    // Preview PDF -> returns pdf previewUrl
+    // Preview PDF -> returns pdf signedPreviewUrl
     const pdfPreview = await request(app.getHttpServer())
       .get(`/api/folders/preview_room/files/${pdfFile.id}/preview`)
       .set('Authorization', `Bearer ${aliceToken}`)
       .expect(200);
     expect(pdfPreview.body.previewType).toBe('pdf');
+    expect(pdfPreview.body.signedPreviewUrl).toContain('/api/files/local-preview?token=');
 
     // Preview Text -> returns safe UTF-8 snippet
     const txtPreview = await request(app.getHttpServer())

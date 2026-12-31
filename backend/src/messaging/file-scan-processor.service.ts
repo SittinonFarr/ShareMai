@@ -48,8 +48,9 @@ export class FileScanProcessorService {
       throw new NotFoundException('File not found');
     }
 
-    // Idempotent: ignore duplicate Pub/Sub callback deliveries with the same terminal state
-    if (file.scannedAt !== null && file.scanStatus === input.scanStatus) {
+    // Idempotent: once a file reaches a terminal scan state (VERIFIED or QUARANTINED),
+    // ignore duplicate or conflicting callback deliveries so deleted/verified states never flip.
+    if (file.scanStatus !== 'SCANNING') {
       return {
         updated: false,
         fileId: file.id,

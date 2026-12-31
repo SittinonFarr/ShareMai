@@ -341,7 +341,12 @@ export function RoomPage({
       document.body.removeChild(link);
       setActivityRefreshKey((prev) => prev + 1);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
+      if (
+        err instanceof ApiError &&
+        err.status === 403 &&
+        room?.accessType === 'guest' &&
+        !err.message.toLowerCase().includes('quarantin')
+      ) {
         redirectToSearchUnlock(
           'Your guest room session expired. Please unlock the room again.',
         );
@@ -350,6 +355,9 @@ export function RoomPage({
       setFileActionError(
         err instanceof Error ? err.message : 'Failed to start download.',
       );
+      if (err instanceof ApiError && (err.status === 403 || err.status === 409)) {
+        void loadRoom(true);
+      }
     } finally {
       setDownloadingFileIds((prev) => {
         const next = new Set(prev);
@@ -591,7 +599,7 @@ export function RoomPage({
                   ) : (
                     <>
                       <div className="file-card-main">
-                        {file.scanStatus === 'VERIFIED' && file.thumbnailUrl && (
+                        {file.scanStatus === 'VERIFIED' && file.thumbnailUrl ? (
                           <button
                             type="button"
                             className="file-thumb-btn"
@@ -605,6 +613,41 @@ export function RoomPage({
                               loading="lazy"
                             />
                           </button>
+                        ) : (
+                          <div
+                            className={`file-type-icon file-type-${
+                              file.scanStatus === 'QUARANTINED'
+                                ? 'quarantined'
+                                : getSafePreviewCategory(
+                                    file.mimeType,
+                                    file.originalName,
+                                    file.previewSnippet !== null,
+                                  )
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {file.scanStatus === 'QUARANTINED'
+                              ? '!'
+                              : getSafePreviewCategory(
+                                    file.mimeType,
+                                    file.originalName,
+                                    file.previewSnippet !== null,
+                                  ) === 'pdf'
+                                ? 'PDF'
+                                : getSafePreviewCategory(
+                                      file.mimeType,
+                                      file.originalName,
+                                      file.previewSnippet !== null,
+                                    ) === 'text'
+                                  ? 'TXT'
+                                  : getSafePreviewCategory(
+                                        file.mimeType,
+                                        file.originalName,
+                                        file.previewSnippet !== null,
+                                      ) === 'image'
+                                    ? 'IMG'
+                                    : 'FILE'}
+                          </div>
                         )}
                         <div className="file-meta">
                           <div className="file-title-row">

@@ -92,4 +92,40 @@ describe('file-inspector.util (backend local inspector)', () => {
     });
     expect(svgRes.scanStatus).toBe('QUARANTINED');
   });
+
+  it('quarantines declared MIME vs extension image conflicts and allows plain Markdown mentioning <script>', async () => {
+    const pngBuffer = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 4,
+        background: { r: 20, g: 120, b: 200, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+
+    const conflictRes = await inspectFileBuffer({
+      buffer: pngBuffer,
+      originalName: 'photo.png',
+      declaredMimeType: 'image/jpeg',
+      folderId: 'f1',
+      fileId: 'conflict1',
+    });
+    expect(conflictRes.scanStatus).toBe('QUARANTINED');
+    expect(conflictRes.scanReason).toMatch(/conflicts with file extension/i);
+
+    const docsRes = await inspectFileBuffer({
+      buffer: Buffer.from(
+        '# Security Guide\nNever inject raw <script> tags into HTML.\n',
+        'utf8',
+      ),
+      originalName: 'guide.md',
+      declaredMimeType: 'text/markdown',
+      folderId: 'f1',
+      fileId: 'docs1',
+    });
+    expect(docsRes.scanStatus).toBe('VERIFIED');
+    expect(docsRes.previewSnippet).toContain('<script>');
+  });
 });

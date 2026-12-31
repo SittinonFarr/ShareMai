@@ -114,6 +114,19 @@ describe('FileScanProcessorService', () => {
       });
       expect(notificationsService.createManyNotifications).not.toHaveBeenCalled();
       expect(warnSpy).not.toHaveBeenCalled();
+
+      // Conflicting late VERIFIED callback must NEVER flip an already QUARANTINED file
+      const conflictingFlip = await service.applyScanResult('file-1', {
+        scanStatus: 'VERIFIED',
+        sha256: 'a'.repeat(64),
+      });
+      expect(conflictingFlip).toEqual({
+        updated: false,
+        fileId: 'file-1',
+        scanStatus: 'QUARANTINED',
+      });
+      expect(fileRecord.scanStatus).toBe('QUARANTINED');
+      expect(notificationsService.createManyNotifications).not.toHaveBeenCalled();
     } finally {
       warnSpy.mockRestore();
     }

@@ -88,7 +88,7 @@ export function FilePreviewModal({
           ) : !preview ? null : preview.previewType === 'image' ? (
             <div className="preview-image-frame">
               <img
-                src={preview.previewUrl}
+                src={preview.signedPreviewUrl}
                 alt={preview.originalName}
                 className="preview-lightbox-img"
               />
@@ -96,12 +96,12 @@ export function FilePreviewModal({
           ) : preview.previewType === 'pdf' ? (
             <div className="preview-pdf-frame">
               <iframe
-                src={preview.previewUrl}
+                src={preview.signedPreviewUrl}
                 title={`PDF preview of ${preview.originalName}`}
                 className="preview-pdf-iframe"
               />
               <a
-                href={preview.previewUrl}
+                href={preview.signedPreviewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-link"

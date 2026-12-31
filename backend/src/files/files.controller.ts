@@ -18,7 +18,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { SkipThrottle } from '@nestjs/throttler';
+import { Throttle } from '@nestjs/throttler';
 import { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { createReadStream } from 'node:fs';
@@ -213,7 +213,7 @@ export class FilesController {
 
   @Post('internal/files/:fileId/scan-result')
   @HttpCode(200)
-  @SkipThrottle()
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
   @UseGuards(InternalSecretGuard)
   async reportScanResult(
     @Param(

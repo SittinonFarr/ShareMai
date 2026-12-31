@@ -2218,6 +2218,49 @@ code.summary-value {
   display: block;
 }
 
+.file-type-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface-subtle);
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.file-type-icon.file-type-pdf {
+  background-color: rgba(180, 35, 52, 0.08);
+  border-color: rgba(180, 35, 52, 0.25);
+  color: var(--danger);
+}
+
+.file-type-icon.file-type-text {
+  background-color: var(--accent-soft);
+  border-color: var(--info-border);
+  color: var(--accent-hover);
+}
+
+.file-type-icon.file-type-image {
+  background-color: rgba(21, 128, 106, 0.1);
+  border-color: rgba(21, 128, 106, 0.28);
+  color: var(--ok);
+}
+
+.file-type-icon.file-type-quarantined {
+  background-color: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+  font-size: 1rem;
+}
+
 .file-title-row {
   display: flex;
   align-items: center;

@@ -1,9 +1,7 @@
 import { Bucket, Storage } from '@google-cloud/storage';
-import { SAFE_INLINE_PREVIEW_MIME_TYPES } from '../common/constants';
 import { buildAttachmentContentDisposition } from '../common/filename.sanitizer';
+import { normalizeSafePreviewMimeType } from './preview-mime.util';
 import { StorageProvider } from './storage.interface';
-
-const SAFE_PREVIEW_SET = new Set<string>(SAFE_INLINE_PREVIEW_MIME_TYPES);
 
 export class GcsStorageProvider implements StorageProvider {
   private readonly bucket: Bucket;
@@ -43,10 +41,7 @@ export class GcsStorageProvider implements StorageProvider {
     contentType: string,
     expiresInSeconds: number,
   ): Promise<string> {
-    const normalizedType = contentType.split(';')[0]?.trim().toLowerCase() || '';
-    if (!SAFE_PREVIEW_SET.has(normalizedType)) {
-      throw new Error(`Unsafe inline preview MIME type: ${contentType}`);
-    }
+    const normalizedType = normalizeSafePreviewMimeType(contentType);
     const [url] = await this.bucket.file(key).getSignedUrl({
       version: 'v4',
       action: 'read',
