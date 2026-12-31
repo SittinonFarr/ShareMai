@@ -25,6 +25,7 @@ const SCAN_WAIT_SECONDS = Number.isFinite(parsedScanWait)
 // - POST /api/folders/:name/verify: 10/min/IP (1 in setup + 2 in isolation = 3)
 // - Global: 60/min/IP (~34-40 total before autoscaling_spike starts)
 const RACE_VUS = 4;
+const EXPECTED_ISOLATION_REJECTIONS = 6;
 const DOWNLOAD_VUS = 6;
 const GUEST_PASSWORD = 'ShareMaiGuest123!';
 const WRONG_GUEST_PASSWORD = 'WrongGuestPassword999!';
@@ -85,10 +86,12 @@ export const options = {
     race_created_201: ['count==1'],
     race_conflict_409: [`count==${RACE_VUS - 1}`],
     race_unexpected: ['count==0'],
-    isolation_rejections: ['count==6'],
+    isolation_rejections: [`count==${EXPECTED_ISOLATION_REJECTIONS}`],
     isolation_failures: ['count==0'],
     download_success: [`count==${DOWNLOAD_VUS}`],
     download_failures: ['count==0'],
+    spike_200_ok: ['count>0'],
+    spike_429_throttled: ['count>0'],
     spike_server_errors: ['count==0'],
     checks: ['rate==1.0'],
     'http_req_failed{scenario:race_condition}': ['rate==0'],
@@ -175,6 +178,28 @@ function createRoom(token, formFields, expectedStatuses) {
   });
 }
 
+function createRoomOrThrow(label, token, formFields) {
+  const res = createRoom(token, formFields, [201]);
+  if (res.status !== 201) {
+    const hint =
+      res.status === 429
+        ? ' (rate limited: wait 60s before re-running from the same IP)'
+        : '';
+    throw new Error(
+      `setup: failed to create ${label} "${formFields.name}" — HTTP ${res.status}: ${res.body}${hint}`,
+    );
+  }
+  return res;
+}
+
+function assertIsolationRejection(res, label, expectedStatus) {
+  if (check(res, { [label]: (r) => r.status === expectedStatus })) {
+    isolationRejections.add(1);
+  } else {
+    isolationFailures.add(1);
+  }
+}
+
 function waitForVerifiedFile(roomName, token, label) {
   const maxAttempts = Math.max(1, Math.ceil(SCAN_WAIT_SECONDS / 1.5));
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -243,64 +268,33 @@ export function setup() {
   const guestPayload = `ShareMai v2 verified guest payload ${runId}`;
 
   // 1. Private room owned by User A (User B is NOT a member -> must get 404)
-  const privRes = createRoom(
-    userA.token,
-    {
-      name: privateRoomName,
-      description: 'k6 private isolation room',
-      isSearchable: 'false',
-      trackActivity: 'false',
-      files: http.file(`Private body ${runId}`, 'private-a.txt', 'text/plain'),
-    },
-    [201],
-  );
-  if (privRes.status !== 201) {
-    const hint =
-      privRes.status === 429
-        ? ' (rate limited: wait 60s before re-running from the same IP)'
-        : '';
-    throw new Error(
-      `setup: failed to create private room "${privateRoomName}" — HTTP ${privRes.status}: ${privRes.body}${hint}`,
-    );
-  }
+  createRoomOrThrow('private room', userA.token, {
+    name: privateRoomName,
+    description: 'k6 private isolation room',
+    isSearchable: 'false',
+    trackActivity: 'false',
+    files: http.file(`Private body ${runId}`, 'private-a.txt', 'text/plain'),
+  });
 
   // 2. Shared room owned by User A with User B invited as VIEWER
-  const viewerRes = createRoom(
-    userA.token,
-    {
-      name: viewerRoomName,
-      description: 'k6 viewer RBAC & download room',
-      isSearchable: 'false',
-      trackActivity: 'false',
-      members: JSON.stringify([{ email: userB.email, role: 'VIEWER' }]),
-      files: http.file(viewerPayload, viewerFilename, 'text/plain'),
-    },
-    [201],
-  );
-  if (viewerRes.status !== 201) {
-    throw new Error(
-      `setup: failed to create viewer room "${viewerRoomName}" — HTTP ${viewerRes.status}: ${viewerRes.body}`,
-    );
-  }
+  createRoomOrThrow('viewer room', userA.token, {
+    name: viewerRoomName,
+    description: 'k6 viewer RBAC & download room',
+    isSearchable: 'false',
+    trackActivity: 'false',
+    members: JSON.stringify([{ email: userB.email, role: 'VIEWER' }]),
+    files: http.file(viewerPayload, viewerFilename, 'text/plain'),
+  });
 
   // 3. Searchable Guest-Password room owned by User B (User A accesses as Guest VIEWER)
-  const guestRes = createRoom(
-    userB.token,
-    {
-      name: guestRoomName,
-      description: 'k6 searchable guest password room',
-      isSearchable: 'true',
-      password: GUEST_PASSWORD,
-      trackActivity: 'false',
-      files: http.file(guestPayload, guestFilename, 'text/plain'),
-    },
-    [201],
-  );
-  if (guestRes.status !== 201) {
-    throw new Error(
-      `setup: failed to create guest room "${guestRoomName}" — HTTP ${guestRes.status}: ${guestRes.body}`,
-    );
-  }
+  createRoomOrThrow('guest room', userB.token, {
+    name: guestRoomName,
+    description: 'k6 searchable guest password room',
+    isSearchable: 'true',
+    password: GUEST_PASSWORD,
+    trackActivity: 'false',
+    files: http.file(guestPayload, guestFilename, 'text/plain'),
+  });
 
   // Wait for async file inspector (local or Cloud Function Gen 2) to mark both download files VERIFIED
   const viewerFile = waitForVerifiedFile(viewerRoomName, userA.token, 'viewerRoom');
@@ -399,16 +393,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(404),
       },
     );
-    if (
-      check(privExistsRes, {
-        'isolation: private room /exists returns 404 to non-member': (r) =>
-          r.status === 404,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      privExistsRes,
+      'isolation: private room /exists returns 404 to non-member',
+      404,
+    );
 
     // 2. Private room details blocked -> 404
     const privGetRes = http.get(
@@ -418,16 +407,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(404),
       },
     );
-    if (
-      check(privGetRes, {
-        'isolation: private room GET returns 404 to non-member': (r) =>
-          r.status === 404,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      privGetRes,
+      'isolation: private room GET returns 404 to non-member',
+      404,
+    );
 
     // Invited VIEWER can read room -> 200
     const viewerGetRes = http.get(
@@ -451,16 +435,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(403),
       },
     );
-    if (
-      check(viewerPatchRes, {
-        'isolation: invited VIEWER file edit returns 403': (r) =>
-          r.status === 403,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      viewerPatchRes,
+      'isolation: invited VIEWER file edit returns 403',
+      403,
+    );
 
     // 4. Invited VIEWER DELETE file mutation -> 403
     const viewerDeleteRes = http.del(
@@ -471,16 +450,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(403),
       },
     );
-    if (
-      check(viewerDeleteRes, {
-        'isolation: invited VIEWER file delete returns 403': (r) =>
-          r.status === 403,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      viewerDeleteRes,
+      'isolation: invited VIEWER file delete returns 403',
+      403,
+    );
   } else {
     // Searchable room /exists indicates guest password required -> 200
     const existsRes = http.get(
@@ -507,15 +481,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(401),
       },
     );
-    if (
-      check(wrongPassRes, {
-        'isolation: wrong guest password returns 401': (r) => r.status === 401,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      wrongPassRes,
+      'isolation: wrong guest password returns 401',
+      401,
+    );
 
     // Correct Guest Password -> 200 { roomAccessToken, role: VIEWER }
     const rightPassRes = http.post(
@@ -559,15 +529,11 @@ export function multiuserIsolationScenario(data) {
         responseCallback: http.expectedStatuses(403),
       },
     );
-    if (
-      check(guestPatchRes, {
-        'isolation: guest VIEWER file edit returns 403': (r) => r.status === 403,
-      })
-    ) {
-      isolationRejections.add(1);
-    } else {
-      isolationFailures.add(1);
-    }
+    assertIsolationRejection(
+      guestPatchRes,
+      'isolation: guest VIEWER file edit returns 403',
+      403,
+    );
   }
 }
 
@@ -641,31 +607,25 @@ export function autoscalingSpikeScenario(data) {
   spike429Throttled.add(0);
   spikeServerErrors.add(0);
 
-  const slot = exec.scenario.iterationInTest % 3;
-  let res;
-
-  if (slot === 0) {
-    res = http.get(
-      `${BASE_URL}/api/folders/${encodeURIComponent(data.viewerRoom.name)}`,
-      {
-        headers: authHeaders(USER_A_TOKEN),
-        responseCallback: http.expectedStatuses(200, 429),
-      },
-    );
-  } else if (slot === 1) {
-    res = http.get(
-      `${BASE_URL}/api/folders/${encodeURIComponent(data.guestRoom.name)}/exists`,
-      {
-        headers: authHeaders(USER_B_TOKEN),
-        responseCallback: http.expectedStatuses(200, 429),
-      },
-    );
-  } else {
-    res = http.get(`${BASE_URL}/api/folders`, {
-      headers: authHeaders(USER_A_TOKEN),
-      responseCallback: http.expectedStatuses(200, 429),
-    });
-  }
+  const targets = [
+    {
+      url: `${BASE_URL}/api/folders/${encodeURIComponent(data.viewerRoom.name)}`,
+      token: USER_A_TOKEN,
+    },
+    {
+      url: `${BASE_URL}/api/folders/${encodeURIComponent(data.guestRoom.name)}/exists`,
+      token: USER_B_TOKEN,
+    },
+    {
+      url: `${BASE_URL}/api/folders`,
+      token: USER_A_TOKEN,
+    },
+  ];
+  const target = targets[exec.scenario.iterationInTest % targets.length];
+  const res = http.get(target.url, {
+    headers: authHeaders(target.token),
+    responseCallback: http.expectedStatuses(200, 429),
+  });
 
   spikeDuration.add(res.timings.duration);
 
@@ -760,9 +720,11 @@ export function handleSummary(data) {
   const spikeTotal = spike200 + spike429 + spikeErr;
 
   const racePass = race201 === 1 && race409 === RACE_VUS - 1 && raceBad === 0;
-  const isoPass = isoRejected === 6 && isoFailed === 0;
+  const isoPass =
+    isoRejected === EXPECTED_ISOLATION_REJECTIONS && isoFailed === 0;
   const dlPass = dlOk === DOWNLOAD_VUS && dlFailed === 0;
-  const spikePass = spikeErr === 0 && spikeTotal > 0;
+  const spikePass =
+    spikeErr === 0 && spike200 > 0 && spike429 > 0 && spikeTotal > 0;
   const checksRate = getRate(m, 'checks');
   const overallPass =
     allThresholdsPass(m) && racePass && isoPass && dlPass && spikePass;
@@ -779,7 +741,7 @@ export function handleSummary(data) {
     `  [1] Concurrency / Race Condition     : ${racePass ? 'PASS' : 'FAIL'}`,
     `      201 Created=${race201} (expected 1), 409 Conflict=${race409} (expected ${RACE_VUS - 1}), Unexpected=${raceBad}`,
     `  [2] Multiuser & RBAC Isolation       : ${isoPass ? 'PASS' : 'FAIL'}`,
-    `      Rejected (404/403/401)=${isoRejected} (expected 6), Failures=${isoFailed}`,
+    `      Rejected (404/403/401)=${isoRejected} (expected ${EXPECTED_ISOLATION_REJECTIONS}), Failures=${isoFailed}`,
     `  [3] Concurrent Verified Downloads    : ${dlPass ? 'PASS' : 'FAIL'}`,
     `      Verified Downloads=${dlOk} (expected ${DOWNLOAD_VUS}), Failures=${dlFailed}`,
     `  [4] Autoscaling Spike                : ${spikePass ? 'PASS' : 'FAIL'}`,
