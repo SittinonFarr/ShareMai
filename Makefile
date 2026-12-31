@@ -5,7 +5,7 @@ SHELL := /bin/sh
 BASE_URL ?= http://localhost:3000
 USER_A_TOKEN ?=
 USER_B_TOKEN ?=
-SPIKE_MAX_VUS ?= 30
+SPIKE_MAX_VUS ?= 45
 VITE_API_BASE_URL ?= http://localhost:3000
 VITE_GOOGLE_CLIENT_ID ?=
 

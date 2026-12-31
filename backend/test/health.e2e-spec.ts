@@ -1,4 +1,4 @@
-import { Body, Controller, INestApplication, Post } from '@nestjs/common';
+import { Body, Controller, Get, INestApplication, Post } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -14,6 +14,11 @@ class EchoDto {
 
 @Controller('test-validation')
 class ValidationTestController {
+  @Get('ping')
+  ping(): { pong: boolean } {
+    return { pong: true };
+  }
+
   @Post()
   echo(@Body() dto: EchoDto) {
     return dto;
@@ -91,15 +96,24 @@ describe('HTTP security baseline & health endpoint (e2e)', () => {
     expect(invalid.status).toBe(400);
   });
 
-  it('throttles requests exceeding 60 req/min/IP with 429', async () => {
+  it('exempts GET /api/health from global throttling for uptime checks and k6 probes', async () => {
     const server = app.getHttpServer();
 
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 65; i++) {
       const res = await request(server).get('/api/health');
       expect(res.status).toBe(200);
     }
+  });
 
-    const blocked = await request(server).get('/api/health');
+  it('throttles normal endpoints exceeding 60 req/min/IP with 429', async () => {
+    const server = app.getHttpServer();
+
+    for (let i = 0; i < 60; i++) {
+      const res = await request(server).get('/api/test-validation/ping');
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await request(server).get('/api/test-validation/ping');
     expect(blocked.status).toBe(429);
   });
 });

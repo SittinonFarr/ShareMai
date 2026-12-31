@@ -8,6 +8,7 @@ substitutions:
   _AR_REPO: sharemai
   _GCS_BUCKET: sharemai-files-replace-me
   _CLOUD_SQL_INSTANCE: replace-project:us-central1:sharemai-db
+  _GOOGLE_CLIENT_ID: replace-me.apps.googleusercontent.com
 
 steps:
   - id: test-backend
@@ -28,11 +29,21 @@ steps:
       - -c
       - npm ci && npm run typecheck && npm test
 
+  - id: test-file-inspector
+    name: node:22-alpine
+    dir: functions/file-inspector
+    waitFor: ['-']
+    entrypoint: sh
+    args:
+      - -c
+      - npm ci && npm run typecheck && npm test
+
   - id: build-backend
     name: gcr.io/cloud-builders/docker
     waitFor:
       - test-backend
       - test-frontend
+      - test-file-inspector
     args:
       - build
       - -t
@@ -101,10 +112,11 @@ steps:
           --service-account "sharemai-backend-sa@$PROJECT_ID.iam.gserviceaccount.com" \
           --set-cloudsql-instances "${_CLOUD_SQL_INSTANCE}" \
           --memory 512Mi \
+          --concurrency 10 \
           --min-instances 0 \
           --max-instances 2 \
-          --set-env-vars "NODE_ENV=production,STORAGE_DRIVER=gcs,GCS_BUCKET_NAME=${_GCS_BUCKET},DB_SOCKET_PATH=/cloudsql/${_CLOUD_SQL_INSTANCE},DB_USERNAME=sharemai,DB_NAME=sharemai,ENABLE_LOCAL_CRON=false,FRONTEND_ORIGIN=$$INITIAL_FRONTEND_ORIGIN" \
-          --set-secrets "DB_PASSWORD=DB_PASSWORD:latest,JWT_SECRET=JWT_SECRET:latest,CLEANUP_SECRET=CLEANUP_SECRET:latest"
+          --set-env-vars "NODE_ENV=production,STORAGE_DRIVER=gcs,GCS_BUCKET_NAME=${_GCS_BUCKET},DB_SOCKET_PATH=/cloudsql/${_CLOUD_SQL_INSTANCE},DB_USERNAME=sharemai,DB_NAME=sharemai,ENABLE_LOCAL_CRON=false,GOOGLE_CLIENT_ID=${_GOOGLE_CLIENT_ID},INSPECTOR_MODE=pubsub,PUBSUB_FILE_UPLOADED_TOPIC=sharemai-file-uploaded,TRASH_RETENTION_MINUTES=5,FRONTEND_ORIGIN=$$INITIAL_FRONTEND_ORIGIN" \
+          --set-secrets "DB_PASSWORD=DB_PASSWORD:latest,JWT_SECRET=JWT_SECRET:latest,CLEANUP_SECRET=CLEANUP_SECRET:latest,INTERNAL_CALLBACK_SECRET=INTERNAL_CALLBACK_SECRET:latest"
 
         BACKEND_URL="$$(gcloud run services describe sharemai-backend --region "${_REGION}" --format='value(status.url)')"
         BACKEND_URL="$${BACKEND_URL%/}"
@@ -116,6 +128,40 @@ steps:
         printf '%s' "$$BACKEND_URL" > /workspace/.backend_url
         printf '%s' "$$INITIAL_FRONTEND_ORIGIN" > /workspace/.backend_frontend_origin
         echo "Resolved BACKEND_URL=$$BACKEND_URL"
+
+  - id: deploy-file-inspector
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    waitFor:
+      - deploy-backend
+    entrypoint: bash
+    args:
+      - -euo
+      - pipefail
+      - -c
+      - |
+        BACKEND_URL="$$(cat /workspace/.backend_url)"
+        if [ -z "$$BACKEND_URL" ]; then
+          echo "ERROR: /workspace/.backend_url is empty" >&2
+          exit 1
+        fi
+
+        gcloud functions deploy sharemai-file-inspector \
+          --gen2 \
+          --runtime=nodejs22 \
+          --region="${_REGION}" \
+          --source=functions/file-inspector \
+          --entry-point=inspectUploadedFile \
+          --trigger-topic=sharemai-file-uploaded \
+          --trigger-location="${_REGION}" \
+          --service-account="sharemai-inspector-sa@$PROJECT_ID.iam.gserviceaccount.com" \
+          --trigger-service-account="sharemai-inspector-sa@$PROJECT_ID.iam.gserviceaccount.com" \
+          --memory=512Mi \
+          --timeout=60s \
+          --min-instances=0 \
+          --max-instances=2 \
+          --set-env-vars="GCS_BUCKET_NAME=${_GCS_BUCKET},BACKEND_URL=$$BACKEND_URL" \
+          --set-secrets="INTERNAL_CALLBACK_SECRET=INTERNAL_CALLBACK_SECRET:latest" \
+          --quiet
 
   - id: build-frontend
     name: gcr.io/cloud-builders/docker
@@ -134,6 +180,7 @@ steps:
 
         docker build \
           --build-arg "VITE_API_BASE_URL=$$BACKEND_URL" \
+          --build-arg "VITE_GOOGLE_CLIENT_ID=${_GOOGLE_CLIENT_ID}" \
           -t "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/frontend:$SHORT_SHA" \
           -f frontend/Dockerfile \
           frontend
@@ -150,6 +197,7 @@ steps:
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     waitFor:
       - push-frontend
+      - deploy-file-inspector
     entrypoint: bash
     args:
       - -euo
@@ -182,6 +230,7 @@ steps:
         fi
 
         BACKEND_URL="$$(cat /workspace/.backend_url)"
-        echo "Deployment complete (Sync Point 2):"
+        echo "Deployment complete (Sync Point 3):"
         echo "  BACKEND_URL=$$BACKEND_URL"
         echo "  FRONTEND_URL=$$FRONTEND_URL"
+        echo "  FILE_INSPECTOR_FUNCTION=sharemai-file-inspector (${_REGION})"
